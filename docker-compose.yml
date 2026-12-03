@@ -234,17 +234,24 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  # The only published port. Bound to 127.0.0.1: users come through the reverse proxy on this machine,
+  # and the gateway serves the system only for the host of SPM_PUBLIC_URL (other Host headers get 421).
   gateway:
     image: ${DOCKERHUB_MIRROR:-docker.io}/library/nginx:1.27.3-alpine
-    # nginx reads the bind-mounted nginx.conf only at start, and compose does not notice edits of
+    entrypoint: ["/bin/sh", "/spm/entrypoint.sh"]
+    environment:
+      SPM_PUBLIC_URL: ${SPM_PUBLIC_URL:-http://localhost:8080}
+      NGINX_ENVSUBST_FILTER: "^SPM_"
+    # nginx renders the bind-mounted template only at start, and compose does not notice edits of
     # that file. The version label changes with SPM_VERSION, so `docker compose up` recreates the
     # gateway on every upgrade and new routes (/api/<svc>, /mfe/<app>) take effect.
     labels:
       spm.version: ${SPM_VERSION:-latest}
     ports:
-      - "${GATEWAY_BIND:-0.0.0.0}:${GATEWAY_PORT:-8080}:80"
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8080}:80"
     volumes:
-      - ./infra/gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/gateway/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./infra/gateway/entrypoint.sh:/spm/entrypoint.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/gateway/health || exit 1"]
       interval: 10s
