@@ -1,0 +1,7 @@
+{
+  "remotes": [
+    { "name": "market", "entry": "/mfe/market/assets/remoteEntry.js" },
+    { "name": "data", "entry": "/mfe/data/assets/remoteEntry.js" },
+    { "name": "admin", "entry": "/mfe/admin/assets/remoteEntry.js" }
+  ]
+}

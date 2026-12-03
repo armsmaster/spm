@@ -1,0 +1,67 @@
+# Build instructions for our own images (branch main only).
+# `docker compose` merges this file automatically, so in the source checkout
+#   docker compose up -d --build
+# builds every image locally. The prod branch does not contain this file: there the same
+# docker-compose.yml pulls prebuilt images from ${SPM_IMAGE_PREFIX}.
+#
+# Corporate contour: set DOCKERHUB_MIRROR / QUAY_MIRROR / PIP_INDEX_URL / NPM_REGISTRY /
+# HTTP(S)_PROXY in .env.
+
+x-proxy-build-args: &proxy-build-args
+  DOCKERHUB_MIRROR: ${DOCKERHUB_MIRROR:-docker.io}
+  HTTP_PROXY: ${HTTP_PROXY:-}
+  HTTPS_PROXY: ${HTTPS_PROXY:-}
+  NO_PROXY: ${NO_PROXY:-}
+  http_proxy: ${HTTP_PROXY:-}
+  https_proxy: ${HTTPS_PROXY:-}
+  no_proxy: ${NO_PROXY:-}
+
+x-python-build: &python-build-args
+  <<: *proxy-build-args
+  PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+  PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
+
+x-node-build: &node-build-args
+  <<: *proxy-build-args
+  NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
+
+services:
+  admin:
+    build:
+      context: ./backend
+      dockerfile: services/admin/Dockerfile
+      args: *python-build-args
+
+  catalog:
+    build:
+      context: ./backend
+      dockerfile: services/catalog/Dockerfile
+      args: *python-build-args
+
+  shell:
+    build:
+      context: ./frontend
+      args:
+        <<: *node-build-args
+        APP: shell
+
+  mfe-market:
+    build:
+      context: ./frontend
+      args:
+        <<: *node-build-args
+        APP: mfe-market
+
+  mfe-data:
+    build:
+      context: ./frontend
+      args:
+        <<: *node-build-args
+        APP: mfe-data
+
+  mfe-admin:
+    build:
+      context: ./frontend
+      args:
+        <<: *node-build-args
+        APP: mfe-admin
