@@ -1,0 +1,96 @@
+{
+  "realm": "spm",
+  "displayName": "Монитор структурных продуктов",
+  "enabled": true,
+  "sslRequired": "external",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["ru", "en"],
+  "defaultLocale": "ru",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(8) and notUsername",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 28800,
+  "ssoSessionMaxLifespan": 43200,
+  "roles": {
+    "realm": [
+      { "name": "spm-viewer", "description": "Просмотр" },
+      {
+        "name": "spm-operator",
+        "description": "Оператор",
+        "composite": true,
+        "composites": { "realm": ["spm-viewer"] }
+      },
+      {
+        "name": "spm-admin",
+        "description": "Администратор",
+        "composite": true,
+        "composites": { "realm": ["spm-operator"] }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "spm-web",
+      "name": "SPM web UI (own login page via the admin service)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience-spm-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "spm-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "spm-backend",
+      "name": "SPM backend (user management)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_BACKEND_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-spm-backend",
+      "enabled": true,
+      "serviceAccountClientId": "spm-backend",
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "query-users", "view-realm"]
+      }
+    },
+    {
+      "username": "${SPM_BOOTSTRAP_ADMIN_USERNAME}",
+      "enabled": true,
+      "email": "admin@spm.local",
+      "emailVerified": true,
+      "firstName": "SPM",
+      "lastName": "Administrator",
+      "credentials": [
+        { "type": "password", "value": "${SPM_BOOTSTRAP_ADMIN_PASSWORD}", "temporary": true }
+      ],
+      "requiredActions": ["UPDATE_PASSWORD"],
+      "realmRoles": ["spm-admin"]
+    }
+  ]
+}
