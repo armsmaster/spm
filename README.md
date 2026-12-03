@@ -36,10 +36,17 @@ docker compose up -d --build     # сборка образов и запуск
 
 Порт 8080 занят? Задайте в `.env` `GATEWAY_PORT=8100` и `SPM_PUBLIC_URL=http://localhost:8100`.
 
+Шлюз слушает только `127.0.0.1` и отвечает только на хост из `SPM_PUBLIC_URL` (здесь `localhost`): обращение
+по другому имени или IP получает `421`. На сервере система работает за реверс-прокси на той же машине —
+см. [deploy/prod/README.md](deploy/prod/README.md#реверс-прокси-на-этой-же-вм).
+
 ## Архитектура
 
 ```
-браузер ──► gateway (nginx) ─┬─ /                → shell        (Vue 3, хост Module Federation)
+браузер ──https──► реверс-прокси на ВМ (TLS) ──► 127.0.0.1:GATEWAY_PORT
+                   (шлюз отвечает только на Host из SPM_PUBLIC_URL, остальным — 421)
+
+gateway (nginx) ─────────────┬─ /                → shell        (Vue 3, хост Module Federation)
                              ├─ /mfe/market/     → mfe-market   (обзор рынка, каталог, карточка, сравнение)
                              ├─ /mfe/data/       → mfe-data     (загрузка, история загрузок, API, токены)
                              ├─ /mfe/admin/      → mfe-admin    (пользователи, журнал, логи, задачи)

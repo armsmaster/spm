@@ -40,7 +40,7 @@
 
 - **Бэкенд-сервис** `foo`: `backend/services/foo` (по образцу `catalog`), образ в `docker-compose.yml` и сборка в override,
   `foo` в `BUSINESS_SERVICES` у `db-init` и `DB_PASSWORD_FOO` в `.env.example` (`gen-env.py --update` допишет его на серверах),
-  `location /api/foo/` в `infra/gateway/nginx.conf`, имя образа — в `scripts/publish-images.*`.
+  `location /api/foo/` в `infra/gateway/nginx.conf.template`, имя образа — в `scripts/publish-images.*`.
 - **Микрофронтенд** `mfe-foo`: `frontend/apps/mfe-foo` (по образцу `mfe-data`: `base: /mfe/foo/`, `exposes: ./Manifest`),
   `COPY apps/mfe-foo/package.json` в `frontend/Dockerfile`, сервис в compose, `location /mfe/foo/` в шлюзе и запись
   в `frontend/apps/shell/public/config.json` — оболочка подключит модуль и его пункты меню.

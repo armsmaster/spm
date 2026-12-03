@@ -22,7 +22,7 @@ docker compose up -d
 docker compose ps                   # все сервисы running/healthy через 1–2 минуты
 ```
 
-Откройте `SPM_PUBLIC_URL` (по умолчанию `http://localhost:8080`) и войдите:
+Затем настройте реверс-прокси (раздел ниже), откройте `SPM_PUBLIC_URL` и войдите:
 логин `SPM_BOOTSTRAP_ADMIN_USERNAME` (по умолчанию `admin`), пароль — `SPM_BOOTSTRAP_ADMIN_PASSWORD` из `.env`.
 При первом входе система попросит сменить пароль.
 
@@ -30,8 +30,9 @@ docker compose ps                   # все сервисы running/healthy че
 
 | Переменная | Что задаёт |
 |---|---|
-| `SPM_PUBLIC_URL` | адрес, который пользователи вводят в браузере (`https://spm.bank.local`). Из него строятся ссылки-приглашения и издатель токенов Keycloak — должен совпадать с реальным адресом |
-| `GATEWAY_PORT`, `GATEWAY_BIND` | порт и интерфейс шлюза; за обратным прокси с TLS — `GATEWAY_BIND=127.0.0.1` |
+| `SPM_PUBLIC_URL` | адрес, который пользователи вводят в браузере (`https://spm.bank.ru`). Шлюз отвечает **только** на запросы с этим именем хоста; из него же строятся ссылки-приглашения и издатель токенов Keycloak |
+| `GATEWAY_PORT` | порт шлюза на `127.0.0.1`, куда ходит реверс-прокси; на машине с другими системами — свободный порт |
+| `GATEWAY_BIND` | `127.0.0.1` (по умолчанию) — шлюз доступен только с этой машины; `0.0.0.0` — только если прокси нет |
 | `SPM_IMAGE_PREFIX`, `SPM_VERSION` | откуда и какую версию образов брать: `docker.io/edwardgordin`, `0.1.0` |
 | `DOCKERHUB_MIRROR`, `QUAY_MIRROR` | зеркала реестров в корпоративном контуре |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | исходящий прокси для контейнеров (если нужен) |
@@ -48,11 +49,83 @@ QUAY_MIRROR=nexus.bank.local:8443/quay
 SPM_IMAGE_PREFIX=nexus.bank.local:8443/dockerhub/edwardgordin
 ```
 
-### HTTPS
+### Реверс-прокси на этой же ВМ
 
-Шлюз слушает HTTP. TLS завершайте на корпоративном балансировщике или обратном прокси (nginx, Caddy),
-передающем заголовки `X-Forwarded-Proto` и `X-Forwarded-Host`; в `.env` укажите `SPM_PUBLIC_URL=https://…`
-и `GATEWAY_BIND=127.0.0.1`.
+Система рассчитана на работу за реверс-прокси, который принимает HTTPS на 443 и передаёт запросы шлюзу:
+
+```
+браузер ──https://spm.bank.ru──► реверс-прокси (TLS) ──► 127.0.0.1:GATEWAY_PORT ──► gateway ──► UI, API, Keycloak
+```
+
+- Порт шлюза опубликован только на `127.0.0.1`: напрямую из сети система недоступна.
+- Шлюз отвечает только на запросы, у которых заголовок `Host` равен имени хоста из `SPM_PUBLIC_URL`.
+  Обращение по IP, по другому имени или к `127.0.0.1` без нужного `Host` получает `421 Misdirected Request`.
+  Сменили адрес — поменяйте `SPM_PUBLIC_URL` и выполните `docker compose up -d` (шлюз и Keycloak перечитают его).
+
+Требования к прокси:
+
+| Что | Зачем |
+|---|---|
+| адрес шлюза — `http://127.0.0.1:<GATEWAY_PORT>` (именно `127.0.0.1`, не `localhost`) | Docker публикует порт только на IPv4 |
+| `Host` передаётся без изменений | по нему шлюз пускает запрос, Keycloak и приложение строят ссылки |
+| `X-Forwarded-Proto: https`, `X-Forwarded-For` с адресом клиента | cookie сеанса получает флаг `Secure`, в логах и журнале — реальный адрес пользователя |
+| тело запроса до 60 МБ, таймаут ответа не меньше 180 с | загрузка документов и пакетов выпусков с ожиданием результата |
+
+В примерах ниже `SPM_PUBLIC_URL=https://spm.bank.ru` и `GATEWAY_PORT=8096`.
+
+**Caddy** (сайт в общем конфиге прокси; TLS-сертификат Let's Encrypt Caddy получает сам):
+
+```caddy
+spm.bank.ru {
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy 127.0.0.1:8096 {
+		transport http {
+			read_timeout 180s
+			write_timeout 180s
+		}
+	}
+}
+```
+
+Caddy по умолчанию передаёт `Host` как есть и выставляет `X-Forwarded-Proto/For/Host`; `trusted_proxies` не включайте.
+
+**nginx**:
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name spm.bank.ru;
+    ssl_certificate     /etc/ssl/spm/fullchain.pem;
+    ssl_certificate_key /etc/ssl/spm/privkey.pem;
+
+    client_max_body_size 60m;
+    location / {
+        proxy_pass http://127.0.0.1:8096;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        "upgrade";
+        proxy_read_timeout 180s;
+        proxy_send_timeout 180s;
+    }
+}
+```
+
+Проверка с машины, мимо прокси:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: spm.bank.ru' http://127.0.0.1:8096/   # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8096/                           # 421
+```
+
+По желанию на прокси можно закрыть консоль Keycloak (`/auth/admin`) для всех адресов, кроме администраторских:
+сервисы обращаются к Keycloak по внутренней сети и такое ограничение их не задевает.
 
 ## Первые шаги после установки
 
@@ -99,13 +172,15 @@ docker run --rm -v spm_documents:/data -v "$PWD/backups":/b alpine tar czf /b/do
 - В UI: «Администрирование → Логи» (поиск по сервису, уровню, `request_id`), «Фоновые задачи» (статус и ошибки задач),
   «Журнал действий» (кто и что изменил).
 - Консоль Keycloak: `SPM_PUBLIC_URL/auth/admin`, логин `KC_BOOTSTRAP_ADMIN_USERNAME` / `KC_BOOTSTRAP_ADMIN_PASSWORD`.
+- Браузер или прокси получает `421 Misdirected Request` — запрос пришёл не на хост из `SPM_PUBLIC_URL`: проверьте,
+  что прокси передаёт исходный `Host`, а `SPM_PUBLIC_URL` совпадает с адресом в браузере.
 - `keycloak-config` завершился с ошибкой — проверьте `KC_BOOTSTRAP_ADMIN_*` в `.env` (`docker compose logs keycloak-config`).
 
 ## Состав
 
 | Сервис | Назначение |
 |---|---|
-| `gateway` | nginx: единая точка входа (UI, API, Keycloak) |
+| `gateway` | nginx: единая точка входа (UI, API, Keycloak) на `127.0.0.1:GATEWAY_PORT`, только для хоста из `SPM_PUBLIC_URL` |
 | `shell`, `mfe-market`, `mfe-data`, `mfe-admin` | интерфейс: оболочка и микрофронтенды (обзор рынка и каталог; загрузка и API; администрирование) |
 | `catalog`, `catalog-worker` | каталог выпусков, загрузки, документы, оценки; фоновые задачи каталога |
 | `admin`, `scheduler` | вход, пользователи и приглашения, токены, журнал действий, задачи и расписания, логи |

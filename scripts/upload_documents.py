@@ -34,7 +34,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 ISIN_RE = re.compile(r"\bRU[0-9A-Z]{9}[0-9]\b")
@@ -116,8 +116,14 @@ def parse_sources(md: str) -> dict[str, str]:
 
 class Api:
     def __init__(self, base: str, token: str):
-        self.base = base.rstrip("/") + "/api/catalog"
         self.headers = {"Authorization": f"Bearer {token}", "User-Agent": "spm-upload-documents/1.0"}
+        parts = urlsplit(base.rstrip("/"))
+        if parts.hostname == "localhost":
+            # The gateway answers only its public host, so keep Host: localhost[:port], but connect to
+            # 127.0.0.1 directly: on Windows "localhost" tries ::1 first and every request waits ~2 s.
+            self.headers["Host"] = parts.netloc
+            parts = parts._replace(netloc=parts.netloc.replace("localhost", "127.0.0.1", 1))
+        self.base = urlunsplit(parts) + "/api/catalog"
 
     def _call(self, method: str, path: str, body: bytes | None = None, content_type: str | None = None):
         headers = dict(self.headers)
