@@ -60,16 +60,22 @@ def blob(content: str) -> str:
 
 
 def prod_env_example(text: str, prefix: str, version: str) -> str:
-    out = []
+    out: list[str] = []
+    comments: list[str] = []  # comment lines right above the next variable
     for line in text.splitlines():
+        if line.startswith("#"):
+            comments.append(line)
+            continue
         if BUILD_ONLY.match(line):
+            comments = []  # drop the variable together with its description
             continue
         if line.startswith("SPM_IMAGE_PREFIX="):
             line = f"SPM_IMAGE_PREFIX={prefix}"
         elif line.startswith("SPM_VERSION="):
             line = f"SPM_VERSION={version}"
-        out.append(line)
-    return "\n".join(out) + "\n"
+        out += comments + [line]
+        comments = []
+    return "\n".join(out + comments) + "\n"
 
 
 def main() -> int:
