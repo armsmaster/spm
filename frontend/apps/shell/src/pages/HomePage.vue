@@ -1,7 +1,7 @@
 <template>
   <div class="home">
     <h2>Здравствуйте, {{ platform.user.name }}</h2>
-    <p class="muted">Мониторинг структурных продуктов конкурентов. Выберите раздел:</p>
+    <p class="muted">Выберите раздел</p>
     <div class="cards">
       <template v-for="m in manifests" :key="m.name">
         <router-link
@@ -15,7 +15,7 @@
               <el-icon :size="26"><component :is="item.icon || 'Document'" /></el-icon>
               <div>
                 <div class="card-title">{{ item.title }}</div>
-                <div class="muted">{{ m.title }}</div>
+                <div class="muted">{{ m.title }}{{ item.domain ? " · " + DOMAINS[item.domain].title : "" }}</div>
               </div>
             </div>
           </el-card>
@@ -28,7 +28,7 @@
 <script setup lang="ts">
 import { inject } from 'vue'
 
-import { canSee, getPlatform, type MfeManifest } from '@spm/platform'
+import { DOMAINS, canSee, getPlatform, type MfeManifest } from '@spm/platform'
 
 const platform = getPlatform()
 const manifests = inject<MfeManifest[]>('manifests', [])

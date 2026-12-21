@@ -4,7 +4,7 @@
       <template #title>Токены доступа — для скриптов и интеграций</template>
       Токен действует от вашего имени с выбранными правами и показывается <b>один раз</b> при создании — сохраните его в надёжном месте
       (менеджер паролей, хранилище секретов). Не передавайте токен другим людям; если он мог утечь — отзовите его.
-      Как пользоваться — на странице <router-link to="/data/api">«Формат и API»</router-link>.
+      Как пользоваться — на странице <router-link :to="'/data/' + initialDomain + '/api'">«Формат и API»</router-link>.
     </el-alert>
 
     <div class="page-toolbar">
@@ -17,6 +17,9 @@
       <el-table-column prop="name" label="Название" min-width="180" />
       <el-table-column v-if="allUsers" prop="username" label="Пользователь" width="140" />
       <el-table-column label="Токен" width="170"><template #default="{ row }"><span class="mono">{{ row.prefix }}…</span></template></el-table-column>
+      <el-table-column label="Направление" width="200">
+        <template #default="{ row }">{{ DOMAINS[row.domain as Domain].title }}</template>
+      </el-table-column>
       <el-table-column label="Права" width="160">
         <template #default="{ row }"><el-tag size="small" :type="row.scope === 'write' ? 'warning' : 'info'">{{ row.scope === 'write' ? 'чтение и загрузка' : 'чтение' }}</el-tag></template>
       </el-table-column>
@@ -42,12 +45,17 @@
         <el-form-item label="Название" required>
           <el-input v-model="form.name" maxlength="100" placeholder="напр. «Парсер сайтов эмитентов»" />
         </el-form-item>
+        <el-form-item label="Направление">
+          <el-select v-model="form.domain" @change="form.scope = 'read'">
+            <el-option v-for="(entry, id) in DOMAINS" :key="id" :label="entry.title" :value="id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="Права">
           <el-radio-group v-model="form.scope">
             <el-radio value="read">Чтение данных</el-radio>
-            <el-radio value="write" :disabled="!isOperator">Чтение и загрузка выпусков</el-radio>
+            <el-radio value="write" :disabled="!isOperator">Чтение и изменение данных</el-radio>
           </el-radio-group>
-          <div v-if="!isOperator" class="hint">Загрузка доступна ролям «Оператор» и «Администратор».</div>
+          <div v-if="!isOperator" class="hint">У вас нет прав редактирования в этом направлении.</div>
         </el-form-item>
         <el-form-item label="Срок действия">
           <el-select v-model="form.expires_in_days" style="width: 200px">
@@ -78,14 +86,17 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
 
-import { formatDate, formatDateTime, getPlatform, Role } from '@spm/platform'
+import { DOMAINS, type Domain, formatDate, formatDateTime, getPlatform, Role } from '@spm/platform'
 
 import { api, type TokenInfo } from '../api'
 
 const platform = getPlatform()
-const isOperator = platform.hasRole(Role.Operator)
+const route = useRoute()
+const initialDomain = computed<Domain>(() => route.query.domain === 'funds' ? 'funds' : 'catalog')
+const isOperator = computed(() => platform.canWrite(form.domain))
 const isAdmin = platform.hasRole(Role.Admin)
 const tokens = ref<TokenInfo[]>([])
 const loading = ref(false)
@@ -95,7 +106,7 @@ const createOpen = ref(false)
 const createdOpen = ref(false)
 const creating = ref(false)
 const created = ref('')
-const form = reactive({ name: '', scope: 'read' as 'read' | 'write', expires_in_days: 90 as number | null })
+const form = reactive({ domain: initialDomain.value, name: '', scope: 'read' as 'read' | 'write', expires_in_days: 90 as number | null })
 
 async function load() {
   loading.value = true
@@ -110,6 +121,7 @@ async function load() {
 onMounted(load)
 
 function openCreate() {
+  form.domain = initialDomain.value
   form.name = ''
   form.scope = 'read'
   form.expires_in_days = 90
@@ -119,7 +131,7 @@ function openCreate() {
 async function create() {
   creating.value = true
   try {
-    const res = await api.tokens.create({ name: form.name.trim(), scope: form.scope, expires_in_days: form.expires_in_days })
+    const res = await api.tokens.create({ domain: form.domain, name: form.name.trim(), scope: form.scope, expires_in_days: form.expires_in_days })
     created.value = res.token
     createOpen.value = false
     createdOpen.value = true

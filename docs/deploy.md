@@ -5,7 +5,7 @@
 | Ветка | Содержимое | Для кого |
 |---|---|---|
 | `main` | весь исходный код, Dockerfile'ы, `docker-compose.yml` + `docker-compose.override.yml` (сборка) + `docker-compose.dev.yml` | разработка, сборка образов |
-| `prod` | только файлы для запуска готовых образов: `docker-compose.yml`, `infra/`, `.env.example`, `scripts/gen-env.py`, `scripts/upload_documents.py`, `docs/api.md`, `docs/import-format.md`, `README.md` (= `deploy/prod/README.md`) | установка на сервер |
+| `prod` | только файлы для запуска готовых образов: `docker-compose.yml`, `infra/`, `.env.example`, `scripts/gen-env.py`, `scripts/upload_documents.py`, `docs/api.md`, `docs/import-format.md`, `docs/funds/`, `README.md` (= `deploy/prod/README.md`) | установка на сервер |
 
 `docker-compose.yml` ссылается только на образы `${SPM_IMAGE_PREFIX}/spm-<сервис>:${SPM_VERSION}`.
 Инструкции сборки лежат в `docker-compose.override.yml`, который Compose подхватывает автоматически, —
@@ -16,18 +16,18 @@
 
 1. Поднимите `SPM_VERSION` в `.env.example`, закоммитьте в `main`, поставьте тег:
    ```bash
-   git tag v0.1.0 && git push origin main v0.1.0
+   git tag v0.2.0 && git push origin main v0.2.0
    ```
 2. Соберите и опубликуйте образы в Docker Hub (нужен `docker login`):
    ```powershell
-   .\scripts\publish-images.ps1 0.1.0 docker.io/edwardgordin
+   .\scripts\publish-images.ps1 0.2.0 docker.io/edwardgordin
    ```
-   или `scripts/publish-images.sh 0.1.0 docker.io/edwardgordin`. Публикуются теги `0.1.0` и `latest` для
-   `spm-admin`, `spm-catalog`, `spm-web-shell`, `spm-web-mfe-market`, `spm-web-mfe-data`, `spm-web-mfe-admin`.
+   или `scripts/publish-images.sh 0.2.0 docker.io/edwardgordin`. Публикуются теги `0.2.0` и `latest` для
+   `spm-admin`, `spm-catalog`, `spm-funds`, `spm-web-shell`, `spm-web-mfe-market`, `spm-web-mfe-funds`, `spm-web-mfe-data`, `spm-web-mfe-admin`.
    Сторонние образы (postgres, keycloak, nginx, elasticsearch, fluent-bit) берутся из официальных репозиториев.
 3. Обновите ветку `prod` и опубликуйте её:
    ```bash
-   python scripts/build-prod-branch.py --source v0.1.0 --image-prefix docker.io/edwardgordin
+   python scripts/build-prod-branch.py --source v0.2.0 --image-prefix docker.io/edwardgordin
    git push origin prod
    ```
    Скрипт собирает дерево `prod` из указанного коммита `main` во временном индексе (рабочая копия не меняется)

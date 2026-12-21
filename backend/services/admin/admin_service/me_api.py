@@ -27,6 +27,7 @@ def me(user: Principal = Depends(get_principal)) -> dict[str, Any]:
         "roles": sorted(r.value for r in user.roles),
         "primary_role": user.primary_role.value if user.primary_role else None,
         "auth_method": user.auth_method,
+        "write_domains": sorted(user.write_domains),
         "token_name": user.token_name,
     }
 

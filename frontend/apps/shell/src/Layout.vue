@@ -1,17 +1,15 @@
 <template>
   <el-container class="shell">
     <el-aside width="272px" class="shell-aside">
-      <router-link to="/" class="brand">
+      <router-link :to="home" class="brand">
         <img src="/favicon.svg" alt="" />
-        <span class="brand-text">Монитор СП<small>структурные продукты рынка</small></span>
+        <span class="brand-text">Монитор<small>инвестиционных продуктов</small></span>
       </router-link>
       <el-menu :default-active="activePath" router class="shell-menu">
-        <el-menu-item index="/">
-          <el-icon><HomeFilled /></el-icon>
-          <span>Главная</span>
-        </el-menu-item>
         <el-menu-item-group v-for="m in sections" :key="m.name" :title="m.title">
-          <el-menu-item v-for="item in m.items" :key="item.path" :index="item.path">
+          <el-menu-item v-for="item in m.items" :key="item.path" :index="item.path"
+            :route="item.path === '/data/tokens' ? { path: item.path, query: { domain: active } } : item.path"
+          >
             <el-icon v-if="item.icon"><component :is="item.icon" /></el-icon>
             <span>{{ item.title }}</span>
           </el-menu-item>
@@ -30,6 +28,12 @@
     </el-aside>
     <el-container>
       <el-header class="shell-header">
+        <div class="workspace-switch" role="group" aria-label="Направление">
+          <button
+            v-for="id in available" :key="id" type="button"
+            :aria-pressed="active === id" @click="switchDomain(id)"
+          >{{ DOMAINS[id].title }}</button>
+        </div>
         <div class="header-title">{{ currentTitle }}</div>
         <el-dropdown trigger="click">
           <span class="user">
@@ -41,7 +45,7 @@
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item disabled>{{ platform.user.username }} · {{ platform.user.email }}</el-dropdown-item>
-              <el-dropdown-item v-if="hasData" divided @click="router.push('/data/tokens')">
+              <el-dropdown-item v-if="hasData" divided @click="router.push('/data/tokens?domain=' + active)">
                 <el-icon><Key /></el-icon>Токены доступа (API)
               </el-dropdown-item>
               <el-dropdown-item divided @click="platform.logout()">Выйти</el-dropdown-item>
@@ -50,17 +54,17 @@
         </el-dropdown>
       </el-header>
       <el-main class="shell-main">
-        <router-view />
+        <router-view :key="String(route.meta.domain ?? '')" />
       </el-main>
     </el-container>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { canSee, getPlatform, ROLE_TITLES, Role, type MfeManifest } from '@spm/platform'
+import { DOMAINS, type Domain, canSee, getPlatform, ROLE_TITLES, Role, type MfeManifest } from '@spm/platform'
 
 import type { RemoteFailure } from './remotes'
 
@@ -71,13 +75,46 @@ const route = useRoute()
 const router = useRouter()
 const hasData = manifests.some((m) => m.name === 'data')
 
+const available = (Object.keys(DOMAINS) as Domain[]).filter((id) =>
+  manifests.some((m) => m.name === DOMAINS[id].module),
+)
+const active = ref<Domain>(available[0] ?? 'catalog')
+const home = computed(() => '/' + DOMAINS[active.value].module)
+const last: Partial<Record<Domain, string>> = {}
+watch(() => route.fullPath, () => {
+  const id = available.find((k) =>
+    route.path === '/' + DOMAINS[k].module || route.path.startsWith('/' + DOMAINS[k].module + '/'),
+  )
+  if (id) {
+    active.value = id
+    last[id] = route.fullPath
+  } else if (route.meta.domain) {
+    active.value = route.meta.domain as Domain
+  } else if (route.path === '/data/tokens' && (route.query.domain === 'funds' || route.query.domain === 'catalog')) {
+    active.value = route.query.domain
+  }
+}, { immediate: true })
+
+function switchDomain(id: Domain) {
+  if (id === active.value) return
+  if (route.meta.domain) {
+    const page = route.path.split('/')[3]
+    if (page !== 'upload' || platform.canWrite(id)) {
+      router.push('/data/' + id + '/' + page)
+      return
+    }
+  }
+  router.push(last[id] ?? '/' + DOMAINS[id].module)
+}
+
 const sections = computed(() =>
   manifests
+    .filter((m) => !available.some((k) => DOMAINS[k].module === m.name) || m.name === DOMAINS[active.value].module)
     .map((m) => ({
       name: m.name,
       title: m.title,
       items: m.menu
-        .filter((item) => canSee(item, platform))
+        .filter((item) => (!item.domain || item.domain === active.value) && canSee(item, platform))
         .map((item) => ({ ...item, path: (m.basePath + '/' + item.path).replace(/\/+$/, '').replace(/\/+/g, '/') })),
     }))
     .filter((s) => s.items.length > 0),

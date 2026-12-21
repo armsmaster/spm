@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import Literal
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
@@ -36,6 +37,22 @@ _IMPLIED = {
     Role.VIEWER: {Role.VIEWER},
 }
 
+Domain = Literal["catalog", "funds"]
+Access = Literal["catalog", "funds", "both"]
+DOMAINS = frozenset({"catalog", "funds"})
+
+
+def writable_domains(role: Role | None, access: str | None = None) -> frozenset[str]:
+    if role == Role.ADMIN:
+        return DOMAINS
+    if role != Role.OPERATOR:
+        return frozenset()
+    if access == "both":
+        return DOMAINS
+    # An operator without an explicit grant predates the funds module.
+    return DOMAINS.intersection({access or "catalog"})
+
+
 AUTH_SESSION = "session"
 AUTH_TOKEN = "token"
 
@@ -60,6 +77,12 @@ class Principal:
     auth_method: str = AUTH_SESSION
     token_id: str | None = None
     token_name: str | None = None
+    token_domain: str | None = None
+    access: str | None = None
+
+    @property
+    def write_domains(self) -> frozenset[str]:
+        return writable_domains(self.primary_role, self.token_domain or self.access)
 
     def has(self, role: Role) -> bool:
         return role in self.roles
@@ -128,13 +151,28 @@ def get_principal(
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Сервис авторизации недоступен") from None
         except jwt.InvalidTokenError as exc:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Недействительный токен: {exc}") from None
+    service = request.app.state.settings.service_name
+    if principal.token_domain and service != "admin" and principal.token_domain != service:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Токен выпущен для другого направления")
+    if not principal.via_token and principal.primary_role == Role.OPERATOR:
+        from .tokens import operator_access
+        from sqlalchemy import select
+
+        with request.app.state.db.session() as session:
+            access = session.scalar(
+                select(operator_access.c.access).where(operator_access.c.user_id == principal.sub)
+            )
+        principal = replace(principal, access=access)
     user_var.set(principal.username)
     request.state.principal = principal
     return principal
 
 
 def require_role(role: Role):
-    def dependency(principal: Principal = Depends(get_principal)) -> Principal:
+    def dependency(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
+        service = request.app.state.settings.service_name
+        if role == Role.OPERATOR and service != "admin" and service not in principal.write_domains:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет прав на изменение данных этого направления")
         if not principal.has(role):
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Недостаточно прав: нужна роль «{role.title}»")
         return principal

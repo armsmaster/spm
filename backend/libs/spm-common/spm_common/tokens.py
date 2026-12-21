@@ -1,7 +1,7 @@
 """Personal access tokens (PAT) for automation: ``Authorization: Bearer spm_pat_<random>``.
 
 * tokens are created and revoked in the admin service (UI «Токены доступа»); the table
-  ``auth.api_tokens`` belongs to the admin service, every business service may SELECT/UPDATE it;
+  ``auth.api_tokens`` belongs to the admin service, business services may read it and update last_used_at;
 * only the SHA-256 of a token is stored — the token itself is shown to the user once;
 * a token carries a fixed role: «Просмотр» (read) or «Оператор» (read + upload), never «Администратор».
   When an administrator lowers the user's role the token role is lowered too; blocking the user revokes tokens.
@@ -26,6 +26,12 @@ _TOUCH_INTERVAL = timedelta(minutes=1)
 
 metadata = MetaData(schema="auth")
 
+operator_access = Table(
+    "operator_access", metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("access", Text, nullable=False),
+)
+
 api_tokens = Table(
     "api_tokens",
     metadata,
@@ -36,6 +42,7 @@ api_tokens = Table(
     Column("prefix", Text, nullable=False),
     Column("token_hash", Text, nullable=False, unique=True),
     Column("role", Text, nullable=False),
+    Column("domain", Text, nullable=False, server_default="catalog"),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
@@ -83,4 +90,5 @@ def verify_access_token(db, token: str) -> Principal | None:
         auth_method=AUTH_TOKEN,
         token_id=str(row["id"]),
         token_name=row["name"],
+        token_domain=row["domain"],
     )

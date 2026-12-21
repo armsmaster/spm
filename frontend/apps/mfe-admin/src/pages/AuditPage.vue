@@ -95,6 +95,7 @@ const API_TAG = 'api-token'
 const TAG_LABELS: Record<string, string> = { 'api-token': 'через токен API' }
 const ENTITY_LABELS: Record<string, string> = {
   product: 'Выпуск',
+  fund: 'Фонд',
   import: 'Загрузка',
   api_token: 'Токен доступа',
   user: 'Пользователь',
@@ -105,6 +106,11 @@ const ACTION_LABELS: Record<string, string> = {
   update: 'Изменение',
   delete: 'Удаление',
   restore: 'Восстановление',
+  fund_create: 'Новый фонд',
+  fund_update: 'Изменение карточки фонда',
+  fund_edit: 'Заметки аналитика',
+  fund_delete: 'Удаление фонда',
+  fund_restore: 'Восстановление фонда',
   product_create: 'Новый выпуск',
   product_update: 'Изменение выпуска',
   product_edit: 'Заметки аналитика',

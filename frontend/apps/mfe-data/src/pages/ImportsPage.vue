@@ -6,9 +6,9 @@
       </el-select>
       <el-button @click="reload"><el-icon><Refresh /></el-icon></el-button>
       <div class="spacer" />
-      <el-button v-if="isOperator" type="primary" @click="$router.push('/data/upload')"><el-icon><Upload /></el-icon>&nbsp;Новая загрузка</el-button>
+      <el-button v-if="isOperator" type="primary" @click="$router.push(api.path + '/upload')"><el-icon><Upload /></el-icon>&nbsp;Новая загрузка</el-button>
     </div>
-    <el-table v-loading="loading" :data="items" size="small" border stripe class="clickable" @row-click="(r: ImportInfo) => $router.push(`/data/imports/${r.id}`)">
+    <el-table v-loading="loading" :data="items" size="small" border stripe class="clickable" @row-click="(r: ImportInfo) => $router.push(`${api.path}/imports/${r.id}`)">
       <el-table-column label="Когда" width="160"><template #default="{ row }">{{ formatDateTime(row.created_at) }}</template></el-table-column>
       <el-table-column label="Кто" width="170">
         <template #default="{ row }">
@@ -44,17 +44,19 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { formatDateTime, getPlatform, Role } from '@spm/platform'
+import { formatDateTime } from '@spm/platform'
 
-import { api, IMPORT_STATUS, type ImportInfo, type ImportStatus } from '../api'
+import { useData, IMPORT_STATUS, type ImportInfo, type ImportStatus } from '../api'
 
-const isOperator = getPlatform().hasRole(Role.Operator)
+const api = useData()
+const { isOperator } = api
 const items = ref<ImportInfo[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 50
 const status = ref('')
 const loading = ref(false)
+let disposed = false
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function load(silent = false) {
@@ -66,6 +68,7 @@ async function load(silent = false) {
   } finally {
     loading.value = false
   }
+  if (disposed) return
   clearTimeout(timer)
   if (items.value.some((i) => i.status === 'queued' || i.status === 'running')) timer = setTimeout(() => load(true), 2000)
 }
@@ -74,7 +77,10 @@ function reload() {
   load()
 }
 onMounted(load)
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+})
 </script>
 
 <style scoped>

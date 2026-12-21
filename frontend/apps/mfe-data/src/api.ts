@@ -1,25 +1,23 @@
-import { downloadFile, getPlatform } from '@spm/platform'
+import { useRoute } from 'vue-router'
 
-const CATALOG = '/api/catalog'
+import { DOMAINS, type Domain, downloadFile, getPlatform } from '@spm/platform'
+
+import { sources, type Envelope } from './upload'
+
 const ADMIN = '/api/admin'
 const http = () => getPlatform().http
 
 export type Query = Record<string, string | number | boolean | null | undefined | Array<string | number>>
 
-export interface Envelope {
-  format: 'spm.products.v1'
-  source?: string | null
-  as_of?: string | null
-  mode?: 'upsert' | 'merge'
-  products: Array<Record<string, any>>
-}
-
 export interface ItemResult {
   index: number
   key: string | null
-  series: string | null
+  series?: string | null
+  name?: string | null
   action: 'create' | 'update' | 'unchanged' | 'error'
-  product_id: string | null
+  product_id?: string | null
+  fund_id?: string | null
+  removed_periods?: string[]
   errors: Array<{ loc: string; msg: string; input?: unknown }>
   changes: Record<string, { old: unknown; new: unknown }> | null
 }
@@ -61,13 +59,16 @@ export interface FormatInfo {
   rules: string[]
   example: Envelope
   envelope_schema: Record<string, unknown>
-  product_schema: Record<string, unknown>
+  product_schema?: Record<string, unknown>
+  fund_schema?: Record<string, unknown>
+  payout_example?: Record<string, unknown>
 }
 
 export interface TokenInfo {
   id: string
   name: string
   prefix: string
+  domain: Domain
   scope: 'read' | 'write'
   user_id: string
   username: string
@@ -79,22 +80,31 @@ export interface TokenInfo {
   status: 'active' | 'expired' | 'revoked'
 }
 
+export function useData() {
+  const domain = useRoute().meta.domain as Domain
+  const base = '/api/' + domain
+  return {
+    domain, base, path: '/data/' + domain, listPath: DOMAINS[domain].list, config: sources[domain],
+    isOperator: getPlatform().canWrite(domain),
+    format: () => http().get<FormatInfo>(`${base}/imports/format`),
+    preview: (body: Envelope) => http().post<Preview>(`${base}/imports/preview`, body),
+    create: (body: Envelope, filename: string | null, wait = 20) =>
+      http().post<ImportInfo>(`${base}/imports?wait=${wait}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`, body),
+    list: (q: Query) => http().get<{ items: ImportInfo[]; total: number }>(`${base}/imports`, q),
+    get: (id: string) => http().get<ImportInfo>(`${base}/imports/${id}`),
+    payload: (id: string) => downloadFile(`${base}/imports/${id}/payload`),
+    convertExcel: (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return http().upload<{ envelope: Envelope; warnings: string[] }>(`${base}/imports/convert-excel`, form)
+    },
+  }
+}
+
 export const api = {
-  format: () => http().get<FormatInfo>(`${CATALOG}/imports/format`),
-  preview: (body: Envelope) => http().post<Preview>(`${CATALOG}/imports/preview`, body),
-  create: (body: Envelope, filename: string | null, wait = 20) =>
-    http().post<ImportInfo>(`${CATALOG}/imports?wait=${wait}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`, body),
-  list: (q: Query) => http().get<{ items: ImportInfo[]; total: number }>(`${CATALOG}/imports`, q),
-  get: (id: string) => http().get<ImportInfo>(`${CATALOG}/imports/${id}`),
-  payload: (id: string) => downloadFile(`${CATALOG}/imports/${id}/payload`),
-  convertExcel: (file: File) => {
-    const form = new FormData()
-    form.append('file', file)
-    return http().upload<{ envelope: Envelope; warnings: string[] }>(`${CATALOG}/imports/convert-excel`, form)
-  },
   tokens: {
     list: (all = false, includeInactive = false) => http().get<TokenInfo[]>(`${ADMIN}/tokens`, { all, include_inactive: includeInactive }),
-    create: (body: { name: string; scope: 'read' | 'write'; expires_in_days: number | null }) =>
+    create: (body: { name: string; domain: Domain; scope: 'read' | 'write'; expires_in_days: number | null }) =>
       http().post<{ token: string; info: TokenInfo }>(`${ADMIN}/tokens`, body),
     revoke: (id: string) => http().del<TokenInfo>(`${ADMIN}/tokens/${id}`),
   },

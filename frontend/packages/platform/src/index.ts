@@ -12,6 +12,14 @@ import { ApiError } from './http'
 export { ApiError, createHttp, type Http } from './http'
 export { createPlatform, firstLogin, login } from './auth'
 export * from './format'
+export * from './compare'
+
+export const DOMAINS = {
+  catalog: { title: 'Структурные продукты', module: 'market', list: '/market/products' },
+  funds: { title: 'Фонды', module: 'funds', list: '/funds/catalog' },
+} as const
+
+export type Domain = keyof typeof DOMAINS
 
 export enum Role {
   Viewer = 'spm-viewer',
@@ -41,6 +49,7 @@ export interface Preferences {
 export interface Platform {
   user: UserInfo
   hasRole(role: Role): boolean
+  canWrite(domain: string): boolean
   token(): Promise<string>
   logout(): void
   http: import('./http').Http
@@ -52,6 +61,7 @@ export interface MenuItem {
   path: string
   icon?: string // name of an @element-plus/icons-vue component
   roles?: Role[]
+  domain?: Domain
 }
 
 export interface MfeManifest {
@@ -74,7 +84,8 @@ export function getPlatform(): Platform {
   return p
 }
 
-export function canSee(item: { roles?: Role[] }, platform: Platform): boolean {
+export function canSee(item: { roles?: Role[]; domain?: Domain }, platform: Platform): boolean {
+  if (item.domain && item.roles?.includes(Role.Operator)) return platform.canWrite(item.domain)
   return !item.roles || item.roles.some((r) => platform.hasRole(r))
 }
 

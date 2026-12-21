@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from spm_common.audit import AuditLog, diff
 from spm_common.auth import Principal, require_admin, require_operator, require_viewer
 from spm_common.db import get_session
-from spm_common.errors import Conflict, NotFound
+from spm_common.errors import Conflict, Forbidden, NotFound
 from spm_common.tasks import TaskStatus, Trigger, enqueue, schedules, task_runs, task_types
 
 from .schedule_utils import next_runs, validate_cron
@@ -91,10 +91,15 @@ def _run_out(row: Any, full: bool = False) -> TaskRunOut:
     return TaskRunOut(**data)
 
 
+def _visible(user: Principal, table=task_runs):
+    return [table.c.queue == user.token_domain] if user.token_domain else []
+
+
 # ---------------------------------------------------------------- task types and runs
 @router.get("/task-types", response_model=list[TaskTypeOut], tags=["tasks"])
-def list_task_types(session: Session = Depends(get_session), _: Principal = Depends(require_viewer)):
-    return [TaskTypeOut(**r) for r in session.execute(select(task_types).order_by(task_types.c.task_type)).mappings()]
+def list_task_types(session: Session = Depends(get_session), user: Principal = Depends(require_viewer)):
+    query = select(task_types).where(*_visible(user, task_types)).order_by(task_types.c.task_type)
+    return [TaskTypeOut(**r) for r in session.execute(query).mappings()]
 
 
 @router.get("/tasks", response_model=TaskPage, tags=["tasks"])
@@ -107,9 +112,9 @@ def list_runs(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
-    _: Principal = Depends(require_viewer),
+    user: Principal = Depends(require_viewer),
 ):
-    conds = []
+    conds = _visible(user)
     if status:
         conds.append(task_runs.c.status.in_(status))
     if task_type:
@@ -128,20 +133,22 @@ def list_runs(
 
 
 @router.get("/tasks/summary", tags=["tasks"])
-def summary(session: Session = Depends(get_session), _: Principal = Depends(require_viewer)) -> dict[str, Any]:
+def summary(session: Session = Depends(get_session), user: Principal = Depends(require_viewer)) -> dict[str, Any]:
+    visible = _visible(user)
     since = datetime.now(timezone.utc) - timedelta(hours=24)
     by_status = dict(
         session.execute(
-            select(task_runs.c.status, func.count()).where(task_runs.c.created_at >= since).group_by(task_runs.c.status)
+            select(task_runs.c.status, func.count()).where(*visible, task_runs.c.created_at >= since).group_by(task_runs.c.status)
         ).all()
     )
     active = session.scalar(
         select(func.count()).select_from(task_runs).where(
-            task_runs.c.status.in_([TaskStatus.QUEUED.value, TaskStatus.RUNNING.value])
+            *visible, task_runs.c.status.in_([TaskStatus.QUEUED.value, TaskStatus.RUNNING.value])
         )
     )
     last_by_type = (
         select(task_runs.c.task_type, task_runs.c.status, task_runs.c.created_at, task_runs.c.finished_at)
+        .where(*visible)
         .distinct(task_runs.c.task_type)
         .order_by(task_runs.c.task_type, task_runs.c.created_at.desc())
     )
@@ -153,8 +160,8 @@ def summary(session: Session = Depends(get_session), _: Principal = Depends(requ
 
 
 @router.get("/tasks/{run_id}", response_model=TaskRunOut, tags=["tasks"])
-def get_run(run_id: uuid.UUID, session: Session = Depends(get_session), _: Principal = Depends(require_viewer)):
-    row = session.execute(select(task_runs).where(task_runs.c.id == run_id)).mappings().first()
+def get_run(run_id: uuid.UUID, session: Session = Depends(get_session), user: Principal = Depends(require_viewer)):
+    row = session.execute(select(task_runs).where(*_visible(user), task_runs.c.id == run_id)).mappings().first()
     if not row:
         raise NotFound("Задача не найдена")
     return _run_out(row, full=True)
@@ -162,13 +169,21 @@ def get_run(run_id: uuid.UUID, session: Session = Depends(get_session), _: Princ
 
 @router.post("/tasks", response_model=TaskRunOut, status_code=202, tags=["tasks"])
 def run_task(data: RunTaskIn, session: Session = Depends(get_session), user: Principal = Depends(require_operator)):
-    run_id = enqueue(session, data.task_type, data.params, trigger=Trigger.USER, created_by=user.username)
+    queue = session.scalar(select(task_types.c.queue).where(task_types.c.task_type == data.task_type))
+    if not queue:
+        raise NotFound("Тип задачи не найден")
+    if queue not in user.write_domains:
+        raise Forbidden("Нет прав запуска задач этого направления")
+    run_id = enqueue(session, data.task_type, data.params, trigger=Trigger.USER, created_by=user.username, queue=queue)
     session.commit()
     return get_run(run_id, session, user)
 
 
 @router.post("/tasks/{run_id}/cancel", response_model=TaskRunOut, tags=["tasks"])
 def cancel_run(run_id: uuid.UUID, session: Session = Depends(get_session), user: Principal = Depends(require_operator)):
+    run = get_run(run_id, session, user)
+    if run.queue not in user.write_domains:
+        raise Forbidden("Нет прав отмены задач этого направления")
     res = session.execute(
         update(task_runs)
         .where(task_runs.c.id == run_id, task_runs.c.status == TaskStatus.QUEUED.value)

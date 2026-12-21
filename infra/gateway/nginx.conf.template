@@ -110,6 +110,17 @@ server {
     proxy_send_timeout 180s;
   }
 
+  location /api/funds/ {
+    set $up_funds funds:8000;
+    proxy_pass http://$up_funds;
+    # uploads: JSON batches of fund cards, Excel monitors and fund documents (PDF up to 50 MB);
+    # POST /imports?wait=N keeps the request open while the worker processes the batch
+    client_max_body_size 60m;
+    proxy_request_buffering off;
+    proxy_read_timeout 180s;
+    proxy_send_timeout 180s;
+  }
+
   # ---- Microfrontends (each is an independently deployed container) ----
   location /mfe/admin/ {
     set $up_mfe_admin mfe-admin:80;
@@ -118,6 +129,10 @@ server {
   location /mfe/market/ {
     set $up_mfe_market mfe-market:80;
     proxy_pass http://$up_mfe_market;
+  }
+  location /mfe/funds/ {
+    set $up_mfe_funds mfe-funds:80;
+    proxy_pass http://$up_mfe_funds;
   }
   location /mfe/data/ {
     set $up_mfe_data mfe-data:80;

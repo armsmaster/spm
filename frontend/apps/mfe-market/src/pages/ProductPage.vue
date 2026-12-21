@@ -311,6 +311,7 @@
           <div v-if="p.last_import" class="note">
             Последнее обновление из загрузки «{{ p.last_import.filename || p.last_import.source || p.last_import.id.slice(0, 8) }}»
             от {{ formatDateTime(p.last_import.created_at) }} ({{ p.last_import.created_by }}).
+            <router-link :to="`/data/catalog/imports/${p.last_import.id}`">Подробнее</router-link>
           </div>
         </el-tab-pane>
 
@@ -368,7 +369,7 @@ import { loadReference, PROTECTION_TAG, protectionLabel, STATUS_TAG, title, type
 const route = useRoute()
 const router = useRouter()
 const platform = getPlatform()
-const isOperator = platform.hasRole(Role.Operator)
+const isOperator = platform.canWrite('catalog')
 const reference = useReference()
 
 const p = ref<ProductDetail | null>(null)

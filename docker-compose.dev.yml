@@ -55,6 +55,23 @@ services:
       - ./backend/libs/spm-common/spm_common:/opt/spm-common/spm_common
     command: ["watchfiles", "--filter", "python", "python -m catalog_service.worker", "/app", "/opt/spm-common"]
 
+  funds:
+    environment: *dev-python
+    volumes:
+      - ./backend/services/funds:/app
+      - ./backend/libs/spm-common/spm_common:/opt/spm-common/spm_common
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && exec uvicorn funds_service.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app --reload-dir /opt/spm-common
+
+  funds-worker:
+    environment: *dev-python
+    volumes:
+      - ./backend/services/funds:/app
+      - ./backend/libs/spm-common/spm_common:/opt/spm-common/spm_common
+    command: ["watchfiles", "--filter", "python", "python -m funds_service.worker", "/app", "/opt/spm-common"]
+
   frontend-dev:
     image: ${DOCKERHUB_MIRROR:-docker.io}/library/node:22.12.0-alpine
     working_dir: /src
@@ -72,7 +89,7 @@ services:
       - -c
       - >-
         npm ci --no-audit --no-fund &&
-        (npm run watch -w apps/shell & npm run watch -w apps/mfe-market & npm run watch -w apps/mfe-data & npm run watch -w apps/mfe-admin & wait)
+        (npm run watch -w apps/shell & npm run watch -w apps/mfe-market & npm run watch -w apps/mfe-funds & npm run watch -w apps/mfe-data & npm run watch -w apps/mfe-admin & wait)
     restart: unless-stopped
 
   shell:
@@ -82,6 +99,10 @@ services:
   mfe-market:
     volumes:
       - ./frontend/apps/mfe-market/dist:/usr/share/nginx/html:ro
+    depends_on: [frontend-dev]
+  mfe-funds:
+    volumes:
+      - ./frontend/apps/mfe-funds/dist:/usr/share/nginx/html:ro
     depends_on: [frontend-dev]
   mfe-data:
     volumes:

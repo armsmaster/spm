@@ -1,6 +1,6 @@
 # Build the SPM images from this checkout (branch main) and publish them to Docker Hub.
 # Run `docker login` first.
-#   .\scripts\publish-images.ps1 0.1.0 [docker.io/edwardgordin]
+#   .\scripts\publish-images.ps1 0.2.0 [docker.io/edwardgordin]
 # Publishes <prefix>/spm-<service>:<version> and :latest. The prod branch runs these images.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
@@ -11,8 +11,8 @@ $env:SPM_IMAGE_PREFIX = $Prefix
 $env:SPM_VERSION = $Version
 Set-Location (Join-Path $PSScriptRoot "..")
 
-$services = @("admin", "catalog", "shell", "mfe-market", "mfe-data", "mfe-admin")
-$images = @("spm-admin", "spm-catalog", "spm-web-shell", "spm-web-mfe-market", "spm-web-mfe-data", "spm-web-mfe-admin")
+$services = @("admin", "catalog", "shell", "mfe-market", "funds", "mfe-funds", "mfe-data", "mfe-admin")
+$images = @("spm-admin", "spm-catalog", "spm-web-shell", "spm-web-mfe-market", "spm-funds", "spm-web-mfe-funds", "spm-web-mfe-data", "spm-web-mfe-admin")
 
 function Invoke-Step([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments

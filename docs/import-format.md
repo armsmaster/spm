@@ -1,7 +1,9 @@
 # Формат загрузки выпусков `spm.products.v1`
 
+Для ПИФ используется [отдельный формат](funds/import-format.md). Храните выпуски и фонды в разных файлах.
+
 Один файл (или тело `POST /api/catalog/imports`) — это «конверт» с метаданными и списком карточек.
-Полная JSON Schema и актуальный пример: `GET /api/catalog/imports/format` и страница UI «Данные → Формат и API».
+Полная JSON Schema и актуальный пример: `GET /api/catalog/imports/format` и страница UI «Структурные продукты → Формат и API».
 
 ```json
 {

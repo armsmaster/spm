@@ -10,7 +10,7 @@ branch and its index are not touched. Each run adds one commit on top of prod (o
 nothing is pushed.
 
   python scripts/build-prod-branch.py                         # from HEAD
-  python scripts/build-prod-branch.py --source v0.1.0 --image-prefix docker.io/edwardgordin
+  python scripts/build-prod-branch.py --source v0.2.0 --image-prefix docker.io/edwardgordin
   git push origin prod
 """
 from __future__ import annotations
@@ -28,6 +28,8 @@ FILES = [
     ("infra/", "infra/"),
     ("scripts/gen-env.py", "scripts/gen-env.py"),
     ("scripts/upload_documents.py", "scripts/upload_documents.py"),
+    ("docs/funds/api.md", "docs/funds/api.md"),
+    ("docs/funds/import-format.md", "docs/funds/import-format.md"),
     ("docs/api.md", "docs/api.md"),
     ("docs/import-format.md", "docs/import-format.md"),
     ("deploy/prod/README.md", "README.md"),

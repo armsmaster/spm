@@ -2,7 +2,7 @@
   <div class="invite">
     <el-card class="invite-card">
       <template #header>
-        <div class="title"><img src="/favicon.svg" alt="" /> Монитор СП — первый вход</div>
+        <div class="title"><img src="/favicon.svg" alt="" /> Монитор продуктов — первый вход</div>
       </template>
       <div v-if="loading">Проверяем ссылку…</div>
       <el-result v-else-if="error" icon="error" title="Ссылка недействительна" :sub-title="error" />

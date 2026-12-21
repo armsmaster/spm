@@ -1,4 +1,4 @@
-# One Dockerfile for the shell and every microfrontend:  --build-arg APP=shell|mfe-market|mfe-data|mfe-admin
+# One Dockerfile for the shell and every microfrontend:  --build-arg APP=shell|mfe-market|mfe-funds|mfe-data|mfe-admin
 # Each app is still an independently built and deployed image (own container behind the gateway).
 ARG DOCKERHUB_MIRROR=docker.io
 
@@ -19,6 +19,7 @@ COPY packages/platform/package.json packages/platform/
 COPY apps/shell/package.json apps/shell/
 COPY apps/mfe-admin/package.json apps/mfe-admin/
 COPY apps/mfe-market/package.json apps/mfe-market/
+COPY apps/mfe-funds/package.json apps/mfe-funds/
 COPY apps/mfe-data/package.json apps/mfe-data/
 # The steps above do not depend on APP, so BuildKit runs this install ONCE for all images.
 # On failure print npm's debug log: the console message ("Exit handler never called!") hides the cause.

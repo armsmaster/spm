@@ -10,12 +10,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from spm_common.audit import AuditLog
-from spm_common.auth import Principal, Role, require_admin, require_session
+from spm_common.auth import Access, Principal, Role, require_admin, require_session
 from spm_common.db import get_session
 from spm_common.errors import AppError, Conflict, NotFound
+from spm_common.tokens import operator_access
 
 from .auth_api import start_session
 from .config import AdminSettings
@@ -34,6 +36,7 @@ class UserCreate(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     role: Role
+    access: Access = "catalog"
     invite_ttl_days: int | None = Field(None, ge=1, le=90)
 
 
@@ -45,6 +48,7 @@ class UserOut(BaseModel):
     last_name: str | None
     enabled: bool
     role: Role | None
+    access: Access | None = None
     created_at: datetime | None
     invite_pending: bool = False
     invite_expires_at: datetime | None = None
@@ -62,6 +66,7 @@ class UserCreatedOut(BaseModel):
 
 class RoleChange(BaseModel):
     role: Role
+    access: Access | None = None
 
 
 class EnabledChange(BaseModel):
@@ -113,7 +118,7 @@ class UserService:
         return {r.user_id: r.expires_at for r in rows}
 
     @staticmethod
-    def _out(u: dict[str, Any], role: Role | None, invite_exp: datetime | None) -> UserOut:
+    def _out(u: dict[str, Any], role: Role | None, invite_exp: datetime | None, access: str | None = None) -> UserOut:
         ts = u.get("createdTimestamp")
         return UserOut(
             id=u["id"],
@@ -123,6 +128,7 @@ class UserService:
             last_name=u.get("lastName"),
             enabled=u.get("enabled", False),
             role=role,
+            access=(access or "catalog") if role == Role.OPERATOR and access != "none" else None,
             created_at=datetime.fromtimestamp(ts / 1000, timezone.utc) if ts else None,
             invite_pending=invite_exp is not None,
             invite_expires_at=invite_exp,
@@ -131,10 +137,16 @@ class UserService:
     def list_users(self, search: str | None) -> list[UserOut]:
         users = [u for u in self.kc.list_users(search) if not u["username"].startswith("service-account-")]
         roles, invites = self._roles_by_user(), self._pending_invites()
+        grants = dict(self.s.execute(select(operator_access)).all())
         return sorted(
-            (self._out(u, roles.get(u["id"]), invites.get(u["id"])) for u in users),
+            (self._out(u, roles.get(u["id"]), invites.get(u["id"]), grants.get(u["id"])) for u in users),
             key=lambda x: x.username,
         )
+
+    def _set_access(self, user_id: str, role: Role, access: Access) -> None:
+        grant = access if role == Role.OPERATOR else "none"
+        stmt = pg_insert(operator_access).values(user_id=user_id, access=grant)
+        self.s.execute(stmt.on_conflict_do_update(index_elements=["user_id"], set_={"access": grant}))
 
     def _set_single_role(self, user_id: str, role: Role) -> None:
         current = {r["name"]: r for r in self.kc.user_realm_roles(user_id)}
@@ -174,6 +186,7 @@ class UserService:
                 "emailVerified": True,
             }
         )
+        self._set_access(user_id, data.role, data.access)
         self.kc.add_realm_roles(user_id, [self.kc.realm_role(data.role.value)])
         audit.record(
             self.s, actor=actor, entity_type="user", entity_id=user_id, action="create",
@@ -183,23 +196,30 @@ class UserService:
         invite = self._issue_invite(user_id, data.username, actor, data.invite_ttl_days)
         self.s.commit()
         u = self.kc.get_user(user_id)
-        return UserCreatedOut(user=self._out(u, data.role, invite.expires_at), invite=invite)
+        return UserCreatedOut(user=self._out(u, data.role, invite.expires_at, data.access), invite=invite)
 
-    def change_role(self, user_id: str, role: Role, actor: Principal) -> UserOut:
+    def change_role(self, user_id: str, role: Role, actor: Principal, access: Access | None = None) -> UserOut:
         if user_id == actor.sub and role != Role.ADMIN:
             raise Conflict("Нельзя понизить собственную роль")
         u = self.kc.get_user(user_id)
         old = self._roles_by_user().get(user_id)
+        before = self.s.scalar(select(operator_access.c.access).where(operator_access.c.user_id == user_id))
+        # Older clients send just the role. A repeated update must preserve the current scope.
+        if access is None:
+            access = before if old == Role.OPERATOR and before in ("catalog", "funds", "both") else "catalog"
+        self._set_access(user_id, role, access)
         self._set_single_role(user_id, role)
-        capped = cap_user_tokens(self.s, user_id, role)
+        capped = cap_user_tokens(self.s, user_id, role, access)
         audit.record(
             self.s, actor=actor, entity_type="user", entity_id=user_id, action="role_change",
             summary=f"Роль пользователя {u['username']}: «{old.title if old else '—'}» → «{role.title}»"
                     + (f"; токенов с правом загрузки переведено в «чтение»: {capped}" if capped else ""),
-            changes={"role": {"old": old.value if old else None, "new": role.value}},
+            changes={"role": {"old": old.value if old else None, "new": role.value},
+                     "access": {"old": (before or "catalog") if old == Role.OPERATOR else None,
+                                "new": access if role == Role.OPERATOR else None}},
         )
         self.s.commit()
-        return self._out(u, role, self._pending_invites().get(user_id))
+        return self._out(u, role, self._pending_invites().get(user_id), access)
 
     def set_enabled(self, user_id: str, enabled: bool, actor: Principal) -> UserOut:
         if user_id == actor.sub and not enabled:
@@ -218,7 +238,8 @@ class UserService:
         )
         self.s.commit()
         u["enabled"] = enabled
-        return self._out(u, self._roles_by_user().get(user_id), self._pending_invites().get(user_id))
+        access = self.s.scalar(select(operator_access.c.access).where(operator_access.c.user_id == user_id))
+        return self._out(u, self._roles_by_user().get(user_id), self._pending_invites().get(user_id), access)
 
     def reissue_invite(self, user_id: str, ttl_days: int | None, actor: Principal) -> InviteOut:
         u = self.kc.get_user(user_id)
@@ -289,7 +310,7 @@ def create_user(data: UserCreate, svc: UserService = Depends(get_service), actor
 
 @router.put("/users/{user_id}/role", response_model=UserOut)
 def change_role(user_id: str, data: RoleChange, svc: UserService = Depends(get_service), actor: Principal = Depends(require_admin)):
-    return svc.change_role(user_id, data.role, actor)
+    return svc.change_role(user_id, data.role, actor, data.access)
 
 
 @router.put("/users/{user_id}/enabled", response_model=UserOut)

@@ -1,6 +1,6 @@
 <template>
   <div v-loading="loading">
-    <el-button text @click="$router.push('/data/imports')"><el-icon><ArrowLeft /></el-icon>&nbsp;История загрузок</el-button>
+    <el-button text @click="$router.push(api.path + '/imports')"><el-icon><ArrowLeft /></el-icon>&nbsp;История загрузок</el-button>
     <template v-if="imp">
       <el-card shadow="never" class="block">
         <div class="head">
@@ -29,7 +29,7 @@
         <el-alert v-if="imp.error" type="error" :title="imp.error" :closable="false" show-icon class="mt" />
       </el-card>
       <el-card v-if="imp.items?.length" shadow="never">
-        <ItemsTable :items="imp.items" link-products />
+        <ItemsTable :items="imp.items" />
       </el-card>
       <el-empty v-else-if="imp.status === 'queued' || imp.status === 'running'" description="Загрузка обрабатывается…" />
     </template>
@@ -42,15 +42,17 @@ import { useRoute } from 'vue-router'
 
 import { formatDate, formatDateTime, getPlatform, Role } from '@spm/platform'
 
-import { api, IMPORT_STATUS, type ImportInfo } from '../api'
+import { useData, IMPORT_STATUS, type ImportInfo } from '../api'
 import ItemsTable from '../components/ItemsTable.vue'
 
 const route = useRoute()
 const platform = getPlatform()
-const isOperator = platform.hasRole(Role.Operator)
+const api = useData()
+const { isOperator } = api
 const isViewer = platform.hasRole(Role.Viewer)
 const imp = ref<ImportInfo | null>(null)
 const loading = ref(false)
+let disposed = false
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function load(silent = false) {
@@ -60,11 +62,15 @@ async function load(silent = false) {
   } finally {
     loading.value = false
   }
+  if (disposed) return
   clearTimeout(timer)
   if (imp.value && (imp.value.status === 'queued' || imp.value.status === 'running')) timer = setTimeout(() => load(true), 1500)
 }
 watch(() => route.params.id, (id) => id && load(), { immediate: true })
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+})
 </script>
 
 <style scoped>

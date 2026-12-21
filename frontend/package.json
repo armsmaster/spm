@@ -2,13 +2,13 @@
   "name": "spm-frontend",
   "private": true,
   "version": "0.1.0",
-  "description": "Structured products monitor UI: shell (host) + microfrontends (Module Federation)",
+  "description": "Investment products monitor UI: shell (host) + microfrontends (Module Federation)",
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w apps/shell -w apps/mfe-market -w apps/mfe-data -w apps/mfe-admin",
+    "build": "npm run build -w apps/shell -w apps/mfe-market -w apps/mfe-funds -w apps/mfe-data -w apps/mfe-admin",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "dependencies": {

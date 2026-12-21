@@ -17,7 +17,7 @@ app = create_app(
         tasks_api.router,
         logs_api.router,
     ],
-    title="SPM — администрирование",
+    title="Монитор инвестиционных продуктов — администрирование",
 )
 app.state.keycloak = KeycloakAdmin(
     settings.keycloak_internal_url, settings.keycloak_realm, settings.keycloak_client_id, settings.keycloak_client_secret

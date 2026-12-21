@@ -12,6 +12,7 @@ export default defineConfig({
       name: 'shell',
       remotes: {
         market: '/mfe/market/assets/remoteEntry.js',
+        funds: '/mfe/funds/assets/remoteEntry.js',
         data: '/mfe/data/assets/remoteEntry.js',
         admin: '/mfe/admin/assets/remoteEntry.js',
       },

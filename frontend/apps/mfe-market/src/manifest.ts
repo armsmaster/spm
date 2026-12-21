@@ -4,7 +4,7 @@ const viewer = { roles: [Role.Viewer] }
 
 const manifest: MfeManifest = {
   name: 'market',
-  title: 'Рынок',
+  title: 'Структурные продукты',
   basePath: '/market',
   routes: [
     { path: '', component: () => import('./pages/DashboardPage.vue'), meta: viewer },

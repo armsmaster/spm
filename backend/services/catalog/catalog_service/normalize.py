@@ -4,25 +4,13 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from spm_common.cards import card_diff, card_json, deep_merge
+
 from . import reference as ref
 from .schemas import ProductIn
 
 # Fields the UI edits (analyst opinion, tags): an ``upsert`` keeps them when the upload omits them.
 UI_OWNED_FIELDS = ("analyst", "tags")
-
-
-def card_json(p: ProductIn) -> dict[str, Any]:
-    """Canonical JSON of a card: dates as ISO strings, no ``None``/empty values (compact, diff-friendly)."""
-    return _compact(p.model_dump(mode="json"))
-
-
-def _compact(v: Any) -> Any:
-    if isinstance(v, dict):
-        out = {k: _compact(x) for k, x in v.items()}
-        return {k: x for k, x in out.items() if x not in (None, "", [], {})}
-    if isinstance(v, list):
-        return [_compact(x) for x in v]
-    return v
 
 
 def compound_from_simple(rate_pa: float | None, years: float | None) -> float | None:
@@ -107,34 +95,6 @@ def search_text(p: ProductIn) -> str:
         p.texts.description, p.income.description, " ".join(p.tags),
     ]
     return " ".join(x for x in parts if x).lower()
-
-
-def flatten(d: dict[str, Any] | None, prefix: str = "") -> dict[str, Any]:
-    """{"income": {"target_yield_pa": 13}} → {"income.target_yield_pa": 13}; lists stay whole."""
-    out: dict[str, Any] = {}
-    for k, v in (d or {}).items():
-        path = f"{prefix}{k}"
-        if isinstance(v, dict) and v:
-            out.update(flatten(v, path + "."))
-        else:
-            out[path] = v
-    return out
-
-
-def card_diff(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    fo, fn = flatten(old), flatten(new)
-    return {k: {"old": fo.get(k), "new": fn.get(k)} for k in sorted(set(fo) | set(fn)) if fo.get(k) != fn.get(k)}
-
-
-def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    """``merge`` uploads: nested objects are merged, everything else (lists included) is replaced."""
-    out = dict(base)
-    for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = deep_merge(out[k], v)
-        else:
-            out[k] = v
-    return out
 
 
 def locate_key(raw: dict[str, Any]) -> str | None:

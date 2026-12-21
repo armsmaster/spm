@@ -3,7 +3,9 @@ import { getPlatform, Role } from '@spm/platform'
 const BASE = '/api/admin'
 const http = () => getPlatform().http
 
+export type Access = 'catalog' | 'funds' | 'both'
 export interface User {
+  access: Access | null
   id: string
   username: string
   email: string | null
@@ -104,9 +106,9 @@ type Query = Record<string, string | number | boolean | null | undefined | Array
 export const api = {
   users: {
     list: (search?: string) => http().get<User[]>(`${BASE}/users`, { search }),
-    create: (data: { username: string; email: string; first_name: string; last_name: string; role: Role; invite_ttl_days?: number }) =>
+    create: (data: { username: string; email: string; first_name: string; last_name: string; role: Role; access: Access; invite_ttl_days?: number }) =>
       http().post<{ user: User; invite: Invite }>(`${BASE}/users`, data),
-    setRole: (id: string, role: Role) => http().put<User>(`${BASE}/users/${id}/role`, { role }),
+    setRole: (id: string, role: Role, access: Access) => http().put<User>(`${BASE}/users/${id}/role`, { role, access }),
     setEnabled: (id: string, enabled: boolean) => http().put<User>(`${BASE}/users/${id}/enabled`, { enabled }),
     invite: (id: string, ttl_days?: number) => http().post<Invite>(`${BASE}/users/${id}/invite`, { ttl_days }),
   },

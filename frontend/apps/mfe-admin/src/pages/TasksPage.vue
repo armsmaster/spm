@@ -90,8 +90,8 @@
           <pre class="json error-text">{{ details.error }}</pre>
         </template>
         <div class="drawer-actions">
-          <el-button v-if="canRun && details.status === 'queued'" type="warning" @click="cancel(details)">Отменить</el-button>
-          <el-button v-if="canRun" @click="rerun(details)">Запустить повторно</el-button>
+          <el-button v-if="platform.canWrite(details.queue) && details.status === 'queued'" type="warning" @click="cancel(details)">Отменить</el-button>
+          <el-button v-if="platform.canWrite(details.queue)" @click="rerun(details)">Запустить повторно</el-button>
         </div>
       </template>
     </el-drawer>
@@ -101,7 +101,7 @@
       <el-form label-position="top">
         <el-form-item label="Тип задачи">
           <el-select v-model="runType" style="width: 100%" @change="onRunTypeChange">
-            <el-option v-for="t in types" :key="t.task_type" :value="t.task_type" :label="t.title" />
+            <el-option v-for="t in types.filter((t) => platform.canWrite(t.queue))" :key="t.task_type" :value="t.task_type" :label="t.title" />
           </el-select>
         </el-form-item>
         <p v-if="selectedType" class="muted">{{ selectedType.description }}</p>
@@ -128,7 +128,8 @@ import { api, STATUS_META, TRIGGER_LABELS, type TaskRun, type TaskStatus, type T
 import JsonBlock from '../components/JsonBlock.vue'
 
 const statuses: TaskStatus[] = ['queued', 'running', 'succeeded', 'failed', 'cancelled']
-const canRun = getPlatform().hasRole(Role.Operator)
+const platform = getPlatform()
+const canRun = platform.hasRole(Role.Operator)
 const route = useRoute()
 
 const tab = ref<'active' | 'history'>('history')

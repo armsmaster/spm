@@ -13,14 +13,14 @@
         <div class="el-upload__text">Перетащите файл сюда или <em>выберите</em></div>
         <template #tip>
           <div class="tip">
-            <b>JSON</b> в формате <span class="mono">spm.products.v1</span> (см. «Формат и API») или
-            <b>Excel</b> «Монитор внешних полок» — он будет преобразован в JSON автоматически.
+            <b>JSON</b> в формате <span class="mono">{{ api.config.format }}</span> (см. «Формат и API») или
+            <b>Excel</b> «{{ api.config.workbook }}» — он будет преобразован в JSON автоматически.
           </div>
         </template>
       </el-upload>
       <el-collapse class="paste">
         <el-collapse-item title="…или вставить JSON текстом" name="paste">
-          <el-input v-model="pasted" type="textarea" :rows="10" placeholder='{"format": "spm.products.v1", "products": [ ... ]}' class="mono" />
+          <el-input v-model="pasted" type="textarea" :rows="10" :placeholder="placeholder" class="mono" />
           <el-button class="mt" :disabled="!pasted.trim()" @click="usePasted">Проверить вставленный JSON</el-button>
         </el-collapse-item>
       </el-collapse>
@@ -33,13 +33,13 @@
         <div class="file-line">
           <el-icon><Document /></el-icon>
           <b>{{ filename || 'вставленный JSON' }}</b>
-          <span class="muted">· карточек: {{ envelope.products.length }}</span>
+          <span class="muted">· карточек: {{ ('funds' in envelope ? envelope.funds : envelope.products).length }}</span>
           <div class="spacer" />
           <el-button text @click="reset">Выбрать другой файл</el-button>
         </div>
         <el-form inline size="small" class="opts">
           <el-form-item label="Режим">
-            <el-radio-group v-model="mode" @change="runPreview">
+            <el-radio-group v-model="mode" :disabled="submitting" @change="runPreview">
               <el-radio-button value="upsert">Заменить карточки целиком</el-radio-button>
               <el-radio-button value="merge">Обновить только переданные поля</el-radio-button>
             </el-radio-group>
@@ -76,11 +76,18 @@
             :title="`Карточки с ошибками (${preview.errors}) не будут записаны; остальные загрузятся. Исправьте файл или загрузите как есть.`"
           />
           <el-card shadow="never" class="mt">
-            <ItemsTable :key="previewKey" :items="preview.items" link-products />
+            <ItemsTable :key="previewKey" :items="preview.items" />
           </el-card>
+          <el-alert v-if="losses.length" class="mt" type="warning" :closable="false" show-icon
+            :title="'При замене будут удалены периоды. Затронуто карточек — ' + losses.length + '. Чтобы сохранить историю, обновите только переданные поля.'">
+            <div class="losses">
+              <div v-for="row in losses" :key="row.index">{{ row.name }} · {{ row.removed_periods?.join(', ') }}</div>
+            </div>
+            <el-checkbox v-model="confirmed">Подтверждаю удаление этих периодов</el-checkbox>
+          </el-alert>
           <div class="actions">
             <el-button @click="reset">Отмена</el-button>
-            <el-button type="primary" :disabled="!(preview.created + preview.updated)" :loading="submitting" @click="submit">
+            <el-button type="primary" :disabled="previewing || !(preview.created + preview.updated) || (losses.length > 0 && !confirmed)" :loading="submitting" @click="submit">
               Загрузить: новых {{ preview.created }}, изменений {{ preview.updated }}
             </el-button>
           </div>
@@ -104,8 +111,8 @@
           </div>
         </template>
         <template #extra>
-          <el-button type="primary" @click="$router.push(`/data/imports/${result.id}`)">Подробности загрузки</el-button>
-          <el-button @click="$router.push('/market/products?sort=updated_at&order=desc')">Открыть каталог</el-button>
+          <el-button type="primary" @click="$router.push(api.path + '/imports/' + result.id)">Подробности загрузки</el-button>
+          <el-button @click="$router.push(api.listPath + '?sort=updated_at&order=desc')">Открыть каталог</el-button>
           <el-button @click="reset">Загрузить ещё</el-button>
         </template>
       </el-result>
@@ -115,12 +122,25 @@
 
 <script setup lang="ts">
 import { ElMessage, type UploadFile } from 'element-plus'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { DOMAINS, getPlatform } from '@spm/platform'
+import { normalize, sendTransfer, takeTransfer, type Envelope } from '../upload'
 
-import { api, type Envelope, type ImportInfo, type Preview } from '../api'
+import { useData, type ImportInfo, type Preview } from '../api'
 import ItemsTable from '../components/ItemsTable.vue'
 
+const api = useData()
+const router = useRouter()
+const placeholder = JSON.stringify({ format: api.config.format, [api.config.collection]: [] })
 const MAX_MB = 30
+const confirmed = ref(false)
+let generation = 0
+const losses = computed(() => preview.value?.items.filter((row) => row.removed_periods?.length) ?? [])
+onMounted(() => {
+  const file = takeTransfer(api.domain)
+  if (file) accept(file.envelope, file.name)
+})
 
 const step = ref(0)
 const envelope = ref<Envelope | null>(null)
@@ -143,21 +163,19 @@ const resultTitle = computed(() => {
   return s === 'succeeded' ? 'Загрузка выполнена' : s === 'partial' ? 'Загружено частично' : s === 'failed' ? 'Загрузка не удалась' : 'Загрузка принята'
 })
 
-function normalize(raw: any): Envelope {
-  if (Array.isArray(raw)) return { format: 'spm.products.v1', products: raw }
-  if (raw && typeof raw === 'object' && Array.isArray(raw.products)) {
-    if (raw.format && raw.format !== 'spm.products.v1') throw new Error(`Неизвестный формат «${raw.format}»: ожидается spm.products.v1`)
-    return { format: 'spm.products.v1', ...raw }
-  }
-  if (raw && typeof raw === 'object' && raw.issuer_group) return { format: 'spm.products.v1', products: [raw] }
-  throw new Error('В JSON нет списка products')
+async function acceptJson(raw: unknown, name: string | null) {
+  const { domain, envelope } = normalize(raw, api.domain)
+  if (domain === api.domain) return accept(envelope, name)
+  if (!getPlatform().canWrite(domain)) throw new Error('Нет прав на загрузку в раздел «' + DOMAINS[domain].title + '»')
+  sendTransfer({ domain, envelope, name })
+  if (await router.replace('/data/' + domain + '/upload')) sendTransfer(null)
 }
 
 async function accept(env: Envelope, name: string | null, warns: string[] = []) {
   envelope.value = env
   filename.value = name
   warnings.value = warns
-  mode.value = env.mode ?? 'upsert'
+  mode.value = env.mode ?? (api.domain === 'funds' ? 'merge' : 'upsert')
   source.value = env.source ?? ''
   asOf.value = env.as_of ?? null
   step.value = 1
@@ -175,7 +193,7 @@ async function onFile(file: UploadFile) {
   try {
     if (raw.name.toLowerCase().endsWith('.xlsx')) {
       const res = await api.convertExcel(raw)
-      await accept(res.envelope, raw.name, res.warnings)
+      await accept(api.domain === 'funds' ? { ...res.envelope, mode: 'merge' } : res.envelope, raw.name, res.warnings)
     } else {
       const text = await raw.text()
       let parsed: unknown
@@ -184,7 +202,7 @@ async function onFile(file: UploadFile) {
       } catch (e: any) {
         throw new Error(`Файл не является корректным JSON: ${e.message}`)
       }
-      await accept(normalize(parsed), raw.name)
+      await acceptJson(parsed, raw.name)
     }
   } catch (e: any) {
     fileError.value = e.message
@@ -194,7 +212,7 @@ async function onFile(file: UploadFile) {
 async function usePasted() {
   fileError.value = ''
   try {
-    await accept(normalize(JSON.parse(pasted.value)), null)
+    await acceptJson(JSON.parse(pasted.value), null)
   } catch (e: any) {
     fileError.value = e.message
   }
@@ -205,20 +223,25 @@ function body(): Envelope {
 }
 
 async function runPreview() {
+  const request = ++generation
+  confirmed.value = false
   previewing.value = true
   previewError.value = ''
   preview.value = null
   try {
-    preview.value = await api.preview(body())
+    const result = await api.preview(body())
+    if (request !== generation) return
+    preview.value = result
     previewKey.value++
   } catch (e: any) {
-    previewError.value = e.message
+    if (request === generation) previewError.value = e.message
   } finally {
-    previewing.value = false
+    if (request === generation) previewing.value = false
   }
 }
 
 async function submit() {
+  if (submitting.value || !preview.value || previewing.value || (losses.value.length && !confirmed.value)) return
   submitting.value = true
   try {
     result.value = await api.create(body(), filename.value, 30)
@@ -231,6 +254,8 @@ async function submit() {
 }
 
 function reset() {
+  if (submitting.value) return
+  generation++
   step.value = 0
   envelope.value = null
   preview.value = null
@@ -276,6 +301,10 @@ function reset() {
 }
 .opts {
   margin-top: 12px;
+}
+.losses {
+  max-height: 170px;
+  overflow: auto;
 }
 .warn-list {
   margin: 4px 0 0;

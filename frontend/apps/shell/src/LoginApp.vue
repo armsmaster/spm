@@ -1,7 +1,7 @@
 <template>
   <div class="login">
     <el-card class="login-card" shadow="always">
-      <div class="brand"><img src="/favicon.svg" alt="" /> Монитор структурных продуктов</div>
+      <div class="brand"><img src="/favicon.svg" alt="" /> Монитор инвестиционных продуктов</div>
 
       <!-- step 1: credentials -->
       <el-form v-if="step === 'login'" label-position="top" @submit.prevent="submitLogin">

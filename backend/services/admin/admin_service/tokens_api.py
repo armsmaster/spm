@@ -15,7 +15,7 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 
 from spm_common.audit import AuditLog
-from spm_common.auth import Principal, Role, require_session
+from spm_common.auth import Domain, Principal, Role, require_session, writable_domains
 from spm_common.db import get_session
 from spm_common.errors import Conflict, Forbidden, NotFound
 from spm_common.tokens import api_tokens, display_prefix, hash_token, new_token
@@ -30,7 +30,8 @@ MAX_ACTIVE_TOKENS = 20
 
 class TokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    scope: str = Field("read", pattern="^(read|write)$", description="read — чтение данных; write — чтение и загрузка выпусков")
+    domain: Domain = "catalog"
+    scope: str = Field("read", pattern="^(read|write)$", description="read — чтение данных; write — чтение и изменение данных")
     expires_in_days: int | None = Field(90, ge=1, le=730, description="Срок действия, дней; null — бессрочно")
 
 
@@ -39,6 +40,7 @@ class TokenOut(BaseModel):
     name: str
     prefix: str
     scope: str
+    domain: Domain
     user_id: str
     username: str
     created_at: datetime
@@ -58,7 +60,7 @@ def _out(row) -> TokenOut:
     now = datetime.now(timezone.utc)
     status = "revoked" if row["revoked_at"] else ("expired" if row["expires_at"] and row["expires_at"] <= now else "active")
     return TokenOut(
-        id=row["id"], name=row["name"], prefix=row["prefix"], scope=ROLE_SCOPES.get(row["role"], "read"),
+        id=row["id"], domain=row["domain"], name=row["name"], prefix=row["prefix"], scope=ROLE_SCOPES.get(row["role"], "read"),
         user_id=row["user_id"], username=row["username"], created_at=row["created_at"], expires_at=row["expires_at"],
         last_used_at=row["last_used_at"], revoked_at=row["revoked_at"], revoked_by=row["revoked_by"], status=status,
     )
@@ -88,6 +90,8 @@ def create_token(data: TokenCreate, session: Session = Depends(get_session), use
     role = SCOPE_ROLES[data.scope]
     if not user.has(role):
         raise Forbidden("Токен на загрузку данных может выпустить только пользователь с ролью «Оператор» или «Администратор»")
+    if data.scope == "write" and data.domain not in user.write_domains:
+        raise Forbidden("Нет прав на изменение данных этого направления")
     active = session.scalar(
         select(func.count()).select_from(api_tokens).where(api_tokens.c.user_id == user.sub, api_tokens.c.revoked_at.is_(None))
     )
@@ -100,14 +104,14 @@ def create_token(data: TokenCreate, session: Session = Depends(get_session), use
     session.execute(
         insert(api_tokens).values(
             id=token_id, user_id=user.sub, username=user.username, name=data.name.strip(), prefix=display_prefix(token),
-            token_hash=hash_token(token), role=role.value, created_at=now, expires_at=expires,
+            token_hash=hash_token(token), role=role.value, domain=data.domain, created_at=now, expires_at=expires,
         )
     )
     audit.record(
         session, actor=user, entity_type="api_token", entity_id=str(token_id), action="token_create",
         summary=f"Выпущен токен доступа «{data.name.strip()}» ({'чтение и загрузка' if data.scope == 'write' else 'чтение'}, "
                 f"{'до ' + expires.strftime('%Y-%m-%d') if expires else 'бессрочно'})",
-        changes={"name": {"old": None, "new": data.name.strip()}, "scope": {"old": None, "new": data.scope},
+        changes={"domain": {"old": None, "new": data.domain}, "name": {"old": None, "new": data.name.strip()}, "scope": {"old": None, "new": data.scope},
                  "expires_at": {"old": None, "new": expires.isoformat() if expires else None}},
     )
     session.commit()
@@ -137,13 +141,12 @@ def revoke_token(token_id: uuid.UUID, session: Session = Depends(get_session), u
 
 
 # ---- used by user management (same transaction as the user change) ----
-def cap_user_tokens(session: Session, user_id: str, role: Role) -> int:
-    """Lower token roles above the user's new role; a viewer keeps only read tokens."""
-    if role in (Role.ADMIN, Role.OPERATOR):
-        return 0
+def cap_user_tokens(session: Session, user_id: str, role: Role, access: str | None = None) -> int:
+    """Downgrade write tokens outside the new grant. Never auto-upgrade them."""
     res = session.execute(
         update(api_tokens)
-        .where(api_tokens.c.user_id == user_id, api_tokens.c.revoked_at.is_(None), api_tokens.c.role != Role.VIEWER.value)
+        .where(api_tokens.c.user_id == user_id, api_tokens.c.revoked_at.is_(None), api_tokens.c.role != Role.VIEWER.value,
+               api_tokens.c.domain.not_in(writable_domains(role, access)))
         .values(role=Role.VIEWER.value)
     )
     return res.rowcount or 0

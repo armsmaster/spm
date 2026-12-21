@@ -60,10 +60,40 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   background: #fff;
   border-bottom: 1px solid var(--el-border-color-light);
 }
+.workspace-switch {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--spm-bg);
+}
+.workspace-switch button {
+  border: 0;
+  border-radius: 5px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 14px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+.workspace-switch button:hover { color: var(--spm-brand); }
+.workspace-switch button[aria-pressed="true"] {
+  color: var(--spm-brand);
+  background: #fff;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #153d6424;
+}
+@media (max-width: 1050px) {
+  .shell-header .header-title, .shell-header .user-name { display: none; }
+  .shell-header { flex-wrap: wrap; height: auto !important; padding-block: 10px; }
+}
 .header-title {
+  flex: 1;
   font-size: 16px;
   font-weight: 600;
 }

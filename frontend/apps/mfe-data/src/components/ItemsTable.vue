@@ -27,16 +27,16 @@
         <template #default="{ row }"><el-tag size="small" :type="ACTIONS[row.action as keyof typeof ACTIONS].type">{{ ACTIONS[row.action as keyof typeof ACTIONS].label }}</el-tag></template>
       </el-table-column>
       <el-table-column label="Ключ" min-width="170"><template #default="{ row }"><span class="mono">{{ row.key || '—' }}</span></template></el-table-column>
-      <el-table-column prop="series" label="Серия" min-width="150" />
+      <el-table-column :prop="api.domain === 'funds' ? 'name' : 'series'" :label="api.domain === 'funds' ? 'Фонд' : 'Серия'" min-width="150" />
       <el-table-column label="Подробности" min-width="260">
         <template #default="{ row }">
           <span v-if="row.errors.length" class="err">{{ row.errors[0].loc }}: {{ row.errors[0].msg }}<span v-if="row.errors.length > 1"> и ещё {{ row.errors.length - 1 }}</span></span>
           <span v-else-if="row.changes" class="muted">изменено полей: {{ Object.keys(row.changes).length }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="linkProducts" width="90">
+      <el-table-column width="90">
         <template #default="{ row }">
-          <router-link v-if="row.product_id" :to="`/market/products/${row.product_id}`">карточка</router-link>
+          <router-link v-if="row[api.config.id]" :to="api.listPath + '/' + row[api.config.id]">карточка</router-link>
         </template>
       </el-table-column>
     </el-table>
@@ -46,9 +46,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import { ACTIONS, type ItemResult } from '../api'
+import { useData, ACTIONS, type ItemResult } from '../api'
 
-const props = defineProps<{ items: ItemResult[]; linkProducts?: boolean }>()
+const api = useData()
+const props = defineProps<{ items: ItemResult[] }>()
 const filter = ref<'' | ItemResult['action']>(props.items.some((i) => i.action === 'error') ? 'error' : '')
 
 const count = (a: string) => props.items.filter((i) => i.action === a).length

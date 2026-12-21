@@ -27,6 +27,15 @@
           </el-select>
         </template>
       </el-table-column>
+      <el-table-column label="Редактирование" width="195">
+        <template #default="{ row }">
+          <el-select v-if="row.role === Role.Operator" :model-value="row.access" size="small" placeholder="Только чтение"
+            @change="(value: Access) => changeRole(row, Role.Operator, value)">
+            <el-option v-for="(label, key) in accessTitles" :key="key" :value="key" :label="label" />
+          </el-select>
+          <span v-else>{{ row.role === Role.Admin ? accessTitles.both : 'Только чтение' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="Статус" width="230">
         <template #default="{ row }">
           <el-tag v-if="!row.enabled" type="danger">Заблокирован</el-tag>
@@ -62,6 +71,11 @@
             <el-radio-button v-for="r in roles" :key="r" :value="r">{{ ROLE_TITLES[r] }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
+        <el-form-item v-if="form.role === Role.Operator" label="Редактирование">
+          <el-select v-model="form.access">
+            <el-option v-for="(label, key) in accessTitles" :key="key" :value="key" :label="label" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="Ссылка действует">
           <el-input-number v-model="form.invite_ttl_days" :min="1" :max="90" />&nbsp;дней
         </el-form-item>
@@ -94,8 +108,9 @@ import { onMounted, reactive, ref } from 'vue'
 
 import { formatDateTime, getPlatform, Role, ROLE_TITLES } from '@spm/platform'
 
-import { api, type Invite, type User } from '../api'
+import { api, type Access, type Invite, type User } from '../api'
 
+const accessTitles = { catalog: 'Структурные продукты', funds: 'Фонды', both: 'Оба направления' }
 const roles = [Role.Viewer, Role.Operator, Role.Admin]
 const me = getPlatform().user.id
 const users = ref<User[]>([])
@@ -105,7 +120,7 @@ const search = ref('')
 const createOpen = ref(false)
 const saving = ref(false)
 const formRef = ref<FormInstance>()
-const form = reactive({ username: '', email: '', first_name: '', last_name: '', role: Role.Viewer, invite_ttl_days: 7 })
+const form = reactive({ username: '', email: '', first_name: '', last_name: '', role: Role.Viewer, access: 'catalog' as Access, invite_ttl_days: 7 })
 const rules: FormRules = {
   username: [
     { required: true, message: 'Укажите логин' },
@@ -132,7 +147,7 @@ async function load() {
 }
 
 function openCreate() {
-  Object.assign(form, { username: '', email: '', first_name: '', last_name: '', role: Role.Viewer, invite_ttl_days: 7 })
+  Object.assign(form, { username: '', email: '', first_name: '', last_name: '', role: Role.Viewer, access: 'catalog' as Access, invite_ttl_days: 7 })
   createOpen.value = true
 }
 
@@ -167,10 +182,11 @@ async function copy() {
   }
 }
 
-async function changeRole(user: User, role: Role) {
+async function changeRole(user: User, role: Role, access: Access = 'catalog') {
+  const rights = role === Role.Operator ? ' (' + accessTitles[access] + ')' : ''
   try {
-    await ElMessageBox.confirm(`Назначить пользователю ${user.username} роль «${ROLE_TITLES[role]}»?`, 'Смена роли', { type: 'warning' })
-    await api.users.setRole(user.id, role)
+    await ElMessageBox.confirm(`Назначить пользователю ${user.username} роль «${ROLE_TITLES[role]}»${rights}?`, 'Смена роли', { type: 'warning' })
+    await api.users.setRole(user.id, role, access)
     ElMessage.success('Роль изменена')
   } catch (e: any) {
     if (e !== 'cancel') ElMessage.error(e.message)

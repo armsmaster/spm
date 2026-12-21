@@ -94,10 +94,12 @@ export async function createPlatform(): Promise<Platform | null> {
   }
   const token = () => session.token()
   const http = createHttp(token)
+  const grants = await http.get<{ write_domains: string[] }>('/api/admin/me')
 
   return {
     user,
     hasRole: (role: Role) => roles.includes(role),
+    canWrite: (domain) => grants.write_domains.includes(domain),
     token,
     logout: () => {
       anonymous
