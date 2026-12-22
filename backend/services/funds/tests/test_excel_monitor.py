@@ -305,3 +305,99 @@ def test_payouts_after_empty_row_are_reported(converted):
     assert len(hit) == 1 and "строки 5" in hit[0]
     bcs = next(f for f in env["funds"] if f["name"] == "БКС Капитал")
     assert list(bcs["distributions"]) == ["2026-09-30"]
+
+
+def _convert(wb):
+    stream = io.BytesIO()
+    wb.save(stream)
+    env, warnings = em.convert_workbook(stream.getvalue())
+    return [FundIn.model_validate(c) for c in ImportIn.model_validate(env).funds], warnings
+
+
+def _vertical_monitor():
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Фонд", "Управляющая компания", "СЧА на 10.12.2026, млн руб.", "Тип фонда", "Класс активов",
+               "Тикер", "Биржа: тикер, ISIN, подтверждение", "Investfunds", "Спецдепозитарий, % в год",
+               "2026 г. · изменение цены пая", "2026 г. · доход на пай, % к цене на начало",
+               "2026 г. · полная доходность", "2026 г.: приток / отток, млн руб.",
+               "2026 г. · расчётная прибыль фонда, млн ₽", "12 мес. · полная доходность",
+               "Доходность новых фондов с первой оценки до 10.12.2026", "Дата первой оценки новых фондов",
+               "Неполные периоды: доходность с первой оценки пая", "Место по СЧА среди БПИФ на 30.11.2026",
+               "Место по СЧА среди ОПИФ и БПИФ на 30.11.2026"])
+    ws.append(["Фонд А", "УК", 100, "БПИФ", "Денежный", "LQDT", "Мосбиржа, тикер LQDT, ISIN RU000A1014L8.",
+               "https://investfunds.ru/funds/5973/", 0.0000064, -0.02, 0.03, 0.01, -5, 6, 0.05,
+               None, None, "–", 3, 7])
+    ws.append(["Фонд Б", "УК", 25, "ОПИФ", "Акции", None, None, "https://investfunds.ru/funds/268/",
+               0, 0.02, 0, 0.02, 25, 0, 0.01, 0.02, date(2026, 8, 3),
+               "2026 г. – с 03.08.2026; 12 мес. – с 03.08.2026"])
+    q = wb.create_sheet("История")
+    q.append(["Фонд", "Управляющая компания", "Показатель", "3 кв. 2026", "4 кв. 2026"])
+    for metric, value in [("СЧА на конец квартала, млн руб.", 95), ("Изменение СЧА за квартал, млн руб.", -1),
+                          ("Приток / отток за квартал, млн руб.", 0), ("Доходность пая за квартал", -0.01),
+                          ("Доходность с учётом выплат за квартал", 0.02)]:
+        q.append(["Фонд А", "УК", metric, value, None])
+    q.append(["Фонд Б", "УК", "Доходность пая за квартал", "неполный период", None])
+    g = wb.create_sheet("Замечания")
+    g.append(["Фонд", "Управляющая компания", "Что не так", "Комментарий"])
+    g.append(["Все фонды", "–", "Общее", "Проверка"])
+    g.append(["Выбыли у порога", None, "Отбор", "Проверка"])
+    g.append(["Фонд А", "УК", "Сверка", "Замечание"])
+    p = wb.create_sheet("Реестр")
+    p.append(["Фонд", "Дата фиксации реестра", "Доход на 1 пай, руб.", "Срок выплаты по источнику",
+              "Ссылка на источник сверки", "СЧА на отсечку, млн ₽", "Пай на отсечку, ₽"])
+    p.append(["Фонд А", "30.11.2026", 1, "08.12.2026", "https://example.org/report", 90, 1.25])
+    s = wb.create_sheet("Сверка")
+    s.append(["Фонд", "Investfunds", "Пай 30.12.2025, ₽", "Пай 28.11.2025, ₽", "Пай 30.11.2026, ₽",
+              "Пай 10.12.2026, ₽", "СЧА 30.12.2025, млн ₽", "СЧА 28.11.2025, млн ₽",
+              "СЧА 30.11.2026, млн ₽", "СЧА 10.12.2026, млн ₽", "Выплаты за 2026, млн ₽ (оценка)"])
+    s.append(["Фонд А", "https://investfunds.ru/funds/5973/", 1, 1, 1.05, 0.98, 100, 80, 90, 100, 1])
+    return wb
+
+
+def test_vertical_monitor_metrics_dates_and_identifiers():
+    (a, b), warnings = _convert(_vertical_monitor())
+    assert warnings == []
+    assert (a.fund_type, a.ticker, a.isin, a.investfunds_id) == ("exchange", "LQDT", "RU000A1014L8", 5973)
+    assert a.fees.infrastructure_pct == 0.00064
+    assert a.snapshot.unit_price == 0.98 and a.snapshot.nav_rank == 7 and a.extra["exchange_nav_rank"] == 3
+    y, m, q = (a.periods[k] for k in ("2026", "12M", "2026-Q3"))
+    assert (y.return_unit_pct, y.payouts_pct, y.return_total_pct, y.flow_mln, y.profit_mln) == (-2, 3, 1, -5, 6)
+    assert (y.start, y.end, y.partial, y.from_first_price, y.payouts_mln) == (date(2025, 12, 30), date(2026, 12, 10), True, False, 1)
+    assert (m.start, m.end, m.nav_start_mln, m.nav_end_mln) == (date(2025, 11, 28), date(2026, 11, 30), 80, 90)
+    assert (q.nav_end_mln, q.nav_change_mln, q.flow_mln, q.return_unit_pct, q.return_total_pct) == (95, -1, 0, -1, 2)
+    assert "2026-Q4" not in a.periods and "2026-Q3" not in b.periods
+    assert a.quality.discrepancies == "Сверка – Замечание"
+    d = a.distributions["2026-11-30"]
+    assert d.source_url == "https://example.org/report" and d.due_date == date(2026, 12, 8)
+    assert (d.record_unit_price, d.record_nav_mln) == (1.25, 90)
+    assert b.fund_type == "open" and b.periods["SI"].return_unit_pct == 2
+    for code in ("2026", "12M"):
+        p = b.periods[code]
+        assert p.start == date(2026, 8, 3) and p.partial and p.from_first_price
+
+
+def test_unsupported_metrics_and_missing_formula_results_warn():
+    wb = _vertical_monitor()
+    wb.active["K2"] = "=1/100"
+    wb.active["J1"] = "2026 г. · новый показатель"
+    wb.active["M2"] = "#REF!"
+    wb["История"].append(["Фонд А", "УК", "Неизвестная величина", 10])
+    wb["Замечания"].append(["Утраченный фонд", "УК", "Сверка", "Замечание"])
+    _, warnings = _convert(wb)
+    for expected in ("K2", "новый показатель", "M2", "неизвестная величина", "Утраченный фонд"):
+        assert any(expected in message for message in warnings)
+
+
+def test_same_name_funds_keep_separate_quarters_and_payouts_on_export(converted):
+    env, _ = converted
+    first, second = env["funds"]
+    other = dict(second, name=first["name"], management_company=first["management_company"],
+                 fund_type="exchange", ticker="EQMX", isin="RU000A101EJ5")
+    rows, periods = _export_rows({"funds": [first, other]})
+    out, warnings = em.convert_workbook(funds_workbook(rows, periods))
+    assert warnings == []
+    a, b = map(FundIn.model_validate, out["funds"])
+    assert (a.fund_type, b.fund_type, b.ticker, b.isin) == ("open", "exchange", "EQMX", "RU000A101EJ5")
+    assert a.periods["2026-Q3"].nav_end_mln == 520352.94 and b.periods["2026-Q3"].nav_end_mln == 1700.1
+    assert not a.distributions and len(b.distributions) == 1

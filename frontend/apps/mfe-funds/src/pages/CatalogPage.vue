@@ -72,7 +72,12 @@
           <template #default="{ row }"><span class="num">{{ paysOut(row.payout_policy) ? pct(row.period?.payouts_pct) : '' }}</span></template>
         </el-table-column>
         <el-table-column prop="return_total_pct" label="С выплатами, %" width="112" align="right" sortable="custom">
-          <template #default="{ row }"><b class="num" :class="signClass(row.period?.return_total_pct)">{{ pct(row.period?.return_total_pct) }}</b></template>
+          <template #default="{ row }">
+            <b class="num" :class="signClass(row.period?.return_total_pct)">{{ pct(row.period?.return_total_pct) }}</b>
+            <div v-if="row.period?.from_first_price" class="sub" title="С первой оценки пая. Не входит в среднюю доходность за период.">
+              с {{ formatDate(row.period.start) }}
+            </div>
+          </template>
         </el-table-column>
         <el-table-column prop="flow_mln" label="Приток, млн" width="100" align="right" sortable="custom">
           <template #default="{ row }"><span class="num" :class="signClass(row.period?.flow_mln)">{{ smln(row.period?.flow_mln) }}</span></template>

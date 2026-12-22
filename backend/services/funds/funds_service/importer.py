@@ -19,6 +19,7 @@ from spm_common.auth import Principal
 from spm_common import imports as batches
 from spm_common.imports import MAX_AUDIT_FIELDS, humanize_errors, summarize
 
+from . import reference as ref
 from .models import fund_periods, fund_revisions, funds, imports
 from .normalize import UI_OWNED_FIELDS, card_diff, card_json, columns, deep_merge, locate_key, name_key, period_rows
 from .schemas import FundIn, ImportIn
@@ -93,28 +94,33 @@ def _prefetch(session: Session, items: list[Any], *, lock: bool) -> list[dict[st
 def _match(raw: dict[str, Any], key: str | None, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Stored card of an upload item: by key, then investfunds number, registration number, ISIN,
     and – when the item has no explicit key – by «УК|название»."""
-    by_key = {r["key"]: r for r in rows}
-    if key and key in by_key:
-        return by_key[key]
-    if (i := _int(raw.get("investfunds_id"))) is not None:
-        for r in rows:
-            if r["investfunds_id"] == i:
-                return r
-    if raw.get("reg_number"):
-        reg = str(raw["reg_number"]).strip()
-        for r in rows:
-            if r["reg_number"] == reg:
-                return r
-    if raw.get("isin"):
-        isin = str(raw["isin"]).strip().upper()
-        for r in rows:
-            if r["isin"] == isin:
-                return r
+    identifiers = {
+        "investfunds_id": _int(raw.get("investfunds_id")),
+        "reg_number": str(raw.get("reg_number") or "").strip(),
+        "isin": str(raw.get("isin") or "").strip().upper(),
+    }
+    # A generated «УК|название» is not a unique identifier across fund types.
+    strong_key = key if raw.get("key") or identifiers["investfunds_id"] or identifiers["reg_number"] else None
+    direct = [
+        r for r in rows if r["key"] == strong_key or any(v and r[k] == v for k, v in identifiers.items())
+    ]
+    if len(direct) > 1:
+        raise ValueError("идентификаторы указывают на разные карточки. Проверьте ключ, Investfunds, номер правил и ISIN")
+    if direct:
+        return direct[0]
     if raw.get("management_company") and raw.get("name") and not raw.get("key"):
         nk = name_key(str(raw["management_company"]), str(raw["name"]))
-        for r in rows:
-            if r["name_key"] == nk:
-                return r
+        kind = ref.resolve("fund_type", str(raw["fund_type"])) if raw.get("fund_type") else None
+        matches = [
+            r for r in rows if r["name_key"] == nk
+            and (not kind or kind == r["data"]["fund_type"])
+            and not any(v and r[k] and v != r[k] for k, v in identifiers.items())
+        ]
+        if len(matches) > 1:
+            raise ValueError("для этой УК и названия найдено несколько фондов. Укажите ключ или идентификатор")
+        if not matches and any(r["key"] == key for r in rows):
+            raise ValueError("ключ по названию уже занят другим фондом. Укажите уникальный ключ или номер Investfunds")
+        return matches[0] if matches else None
     return None
 
 
@@ -130,7 +136,19 @@ def evaluate(session: Session, envelope: dict[str, Any], *, lock: bool = False) 
             out.append(Outcome(i, "error", errors=[{"loc": "(карточка)", "msg": "элемент списка funds должен быть объектом"}]))
             continue
         key = locate_key(raw)
-        existing = _match(raw, key, rows)
+        try:
+            existing = _match(raw, key, rows)
+            if existing:
+                # A previous name-only merge may have changed the number behind a stable key.
+                stored_key = existing["key"]
+                stored_id = existing["investfunds_id"]
+                if stored_id and stored_key.startswith("investfunds:") and stored_key != f"investfunds:{stored_id}":
+                    raise ValueError(f"ключ «{stored_key}» не соответствует Investfunds {stored_id}. Проверьте историю карточки")
+                if stored_id and raw.get("investfunds_id") and stored_id != _int(raw["investfunds_id"]):
+                    raise ValueError(f"номер Investfunds отличается от номера в карточке «{stored_key}»")
+        except ValueError as exc:
+            out.append(Outcome(i, "error", key=key, name=raw.get("name"), errors=[{"loc": "key", "msg": str(exc)}]))
+            continue
         if existing is not None and mode == "merge":
             merged = deep_merge(existing["data"], raw)
         else:

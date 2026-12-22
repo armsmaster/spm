@@ -155,7 +155,7 @@ def get_import_payload(import_id: uuid.UUID, session: Session = Depends(get_sess
     )
 
 
-@router.post("/imports/convert-excel", summary="Преобразовать Excel «Монитор ОПИФ» в JSON загрузки")
+@router.post("/imports/convert-excel", summary="Преобразовать мониторинг ОПИФ или БПИФ из Excel в JSON загрузки")
 async def convert_excel(file: UploadFile = File(...), user: Principal = Depends(require_operator)):
     from .excel_monitor import convert_workbook
 

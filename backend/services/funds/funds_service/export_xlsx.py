@@ -136,6 +136,8 @@ def _monitor_sheet(ws, rows: list[dict[str, Any]], period_codes: list[str], avai
         ("Фонд", 34, lambda r: r["name"], None),
         ("Управляющая компания", 22, lambda r: r["management_company"], None),
         ("Тип фонда", 10, lambda r: ref.FUND_TYPE_SHORT.get(r["fund_type"], r["fund_type"]), None),
+        ("Тикер", 12, lambda r: r.get("ticker"), None),
+        ("ISIN", 18, lambda r: r.get("isin"), None),
         ("Статус фонда", 12, lambda r: _title("status", r["status"]), None),
         ("Для кого", 14, lambda r: _title("investor_access", r["investor_access"]), None),
         ("Класс активов", 16, lambda r: _title("asset_class", r["asset_class"]), None),
@@ -185,7 +187,13 @@ def _monitor_sheet(ws, rows: list[dict[str, Any]], period_codes: list[str], avai
         ("Документы, КИД", ("kid", "documents", "disclosure", "rules")),
         ("Investfunds", ("investfunds",)),
     ]
+    def short_periods(r):
+        periods = r["data"].get("periods", {})
+        return "; ".join(f"{label(code)} – с {_fmt_date(periods[code]['start'])}" for code in period_codes
+                         if periods.get(code, {}).get("from_first_price") and periods[code].get("start"))
+
     tail = [
+        ("Неполные периоды", 32, short_periods, None),
         ("Ссылка на УК: статус", 14, lambda r: _title("uk_link_status", r["uk_link_status"]), None),
         ("Источник данных о выплатах", 24, lambda r: _get(r["data"], "payouts.source"), None),
         ("Подтверждение", 40, lambda r: _get(r["data"], "quality.sources"), None),
@@ -218,6 +226,7 @@ def _monitor_sheet(ws, rows: list[dict[str, Any]], period_codes: list[str], avai
 
 QUARTER_BLOCKS = [
     ("СЧА, {q}, млн руб.", "nav_end_mln", MLN),
+    ("Изменение СЧА, {q}, млн руб.", "nav_change_mln", MLN),
     ("Приток / отток, {q}, млн руб.", "flow_mln", MLN),
     ("Доходность пая, {q}", "return_unit_pct", PCT),
     ("Доходность с учётом выплат, {q}", "return_total_pct", PCT),
@@ -227,16 +236,16 @@ QUARTER_BLOCKS = [
 def _quarters_sheet(ws, rows: list[dict[str, Any]], quarters: list[str]) -> None:
     w = _Writer(ws)
     base = [("№", 5), ("Фонд", 34), ("Управляющая компания", 22), ("Класс активов", 16), ("Выплаты дохода пайщикам", 20)]
-    headers = list(base)
+    headers = [*base, ("Ключ", 18)]
     for template, _, _ in QUARTER_BLOCKS:
         headers += [(template.format(q=label(code)), 12) for code in quarters]
     w.header(headers, height=60)
     for ri, r in enumerate(rows, start=2):
         values = [ri - 1, r["name"], r["management_company"], _title("asset_class", r["asset_class"]),
-                  _get(r["data"], "payouts.description") or _title("payout_policy", r["payout_policy"])]
+                  _get(r["data"], "payouts.description") or _title("payout_policy", r["payout_policy"]), r["key"]]
         for ci, v in enumerate(values, start=1):
             w.cell(ri, ci, v)
-        ci = len(base) + 1
+        ci = len(values) + 1
         periods = r["data"].get("periods") or {}
         for _, field, fmt in QUARTER_BLOCKS:
             for code in quarters:
@@ -257,6 +266,7 @@ def _payouts_sheet(ws, rows: list[dict[str, Any]]) -> None:
         ("Фонд", 34), ("Управляющая компания", 22), ("Квартал", 14), ("Дата фиксации реестра", 14),
         ("Доход на 1 пай, руб.", 12), ("% к цене пая на начало квартала", 12), ("Число паёв на дату фиксации, млн (оценка)", 14),
         ("Сумма выплаты, млн руб. (оценка)", 14), ("Источник", 16), ("Статус", 14), ("Комментарий", 50),
+        ("Срок выплаты по источнику", 15), ("Пай на отсечку, ₽", 16), ("СЧА на отсечку, млн ₽", 16), ("Ключ", 18),
     ])
     ri = 2
     for r in rows:
@@ -272,6 +282,10 @@ def _payouts_sheet(ws, rows: list[dict[str, Any]]) -> None:
             w.cell(ri, 9, d.get("source") or ("источник" if d.get("source_url") else None), url=d.get("source_url"))
             w.cell(ri, 10, d.get("status"))
             w.cell(ri, 11, d.get("comment"))
+            w.cell(ri, 12, _fmt_date(d.get("due_date")))
+            w.cell(ri, 13, d.get("record_unit_price"))
+            w.cell(ri, 14, d.get("record_nav_mln"), MLN)
+            w.cell(ri, 15, r["key"])
             ri += 1
     w.finish(ri - 2, freeze="B2")
 

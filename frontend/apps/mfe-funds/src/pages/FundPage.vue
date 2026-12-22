@@ -59,6 +59,7 @@
           @update:model-value="setPeriod"
         />
         <span v-if="sel?.start && sel?.end" class="muted">{{ formatDate(sel.start) }} – {{ formatDate(sel.end) }}</span>
+        <span v-if="sel?.from_first_price" class="muted">С первой оценки пая. Доходность не входит в среднее и рейтинг за период.</span>
       </div>
 
       <div class="facts">

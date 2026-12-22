@@ -39,3 +39,36 @@ def test_replacement_preview_lists_loss_per_valid_card(stored):
     valid, invalid = preview["items"]
     assert set(valid["removed_periods"]) == set(stored["data"]["periods"]) - {"2026"}
     assert invalid["removed_periods"] == []
+
+
+@pytest.mark.parametrize("mode", ["merge", "upsert"])
+@pytest.mark.parametrize("change", [
+    {"fund_type": "exchange"}, {"investfunds_id": 6073},
+    {"investfunds_id": 6073, "fund_type": "exchange"},
+])
+def test_name_alone_does_not_merge_different_funds(stored, mode, change):
+    raw = {k: stored["data"][k] for k in ("name", "management_company", "classification", "fund_type")}
+    result, = importer.evaluate(None, {"mode": mode, "funds": [{**raw, **change}]})
+    assert result.action == "create" and result.existing is None
+
+
+def test_matching_name_and_type_still_find_card_without_number(stored):
+    raw = {k: stored["data"][k] for k in ("name", "management_company")}
+    result, = importer.evaluate(None, {"mode": "merge", "funds": [dict(raw, fund_type="ОПИФ")]})
+    assert result.action == "unchanged" and result.fund_id == stored["id"]
+
+
+def test_ambiguous_name_without_identifier_is_an_error(stored, monkeypatch):
+    other = dict(stored, id=uuid.uuid4(), key="investfunds:6073", investfunds_id=6073,
+                 data=dict(stored["data"], fund_type="exchange", investfunds_id=6073))
+    monkeypatch.setattr(importer, "_prefetch", lambda *args, **kwargs: [stored, other])
+    raw = {k: stored["data"][k] for k in ("name", "management_company")}
+    a, b = importer.evaluate(None, {"mode": "merge", "funds": [raw, dict(raw, fund_type="БПИФ")]})
+    assert a.action == "error" and "несколько фондов" in a.errors[0]["msg"]
+    assert b.fund_id == other["id"]
+
+
+def test_inconsistent_legacy_card_requires_review(stored):
+    stored["investfunds_id"] = 6073
+    result, = importer.evaluate(None, {"mode": "merge", "funds": [{"key": stored["key"]}]})
+    assert result.action == "error" and "историю" in result.errors[0]["msg"]

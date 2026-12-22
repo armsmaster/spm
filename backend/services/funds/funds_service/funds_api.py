@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, asc, desc, func, insert, nulls_last, select, update
+from sqlalchemy import and_, asc, case, desc, func, insert, nulls_last, select, update
 from sqlalchemy.orm import Session
 
 from spm_common.audit import AuditLog
@@ -57,14 +57,23 @@ PERIOD_SORTS = ("return_total_pct", "return_unit_pct", "flow_mln", "profit_mln",
 
 
 # ----------------------------------------------------------------- periods
+def _from_first_price(p):
+    return funds.c.data["periods"][p.c.code]["from_first_price"].as_boolean()
+
+
+def comparable_return(p):
+    """Keep YTD figures, exclude only returns measured from a later first valuation."""
+    return case((_from_first_price(p).is_not(True), p.c.return_total_pct)).label("return_total_pct")
+
+
 def available_periods(session: Session, conds: list | None = None) -> list[dict[str, Any]]:
     """Period codes with figures, how many funds have them and their dates (for the period selector)."""
     q = (
         select(
             fund_periods.c.code, fund_periods.c.kind, func.count().label("count"),
             func.max(fund_periods.c.end_date).label("end"), func.min(fund_periods.c.start_date).label("start"),
-            func.bool_or(fund_periods.c.partial).label("partial"),
-            func.count(fund_periods.c.return_total_pct).label("with_return"),
+            func.bool_or(fund_periods.c.partial).filter(_from_first_price(fund_periods).is_not(True)).label("partial"),
+            func.count(comparable_return(fund_periods)).label("with_return"),
             func.count(fund_periods.c.flow_mln).label("with_flow"),
         )
         .select_from(fund_periods.join(funds, funds.c.id == fund_periods.c.fund_id))
@@ -111,6 +120,7 @@ def period_metrics(row: dict[str, Any], prefix: str = "p_") -> PeriodMetrics | N
     end = row.get(f"{prefix}end_date")
     return PeriodMetrics(
         code=code, title=per.title(code, partial=partial, end=end), start=row.get(f"{prefix}start_date"), end=end,
+        from_first_price=bool(row.get(f"{prefix}from_first_price")),
         partial=partial, **{f: row.get(f"{prefix}{f}") for f in PERIOD_FIELDS if f not in ("start_date", "end_date", "partial")},
     )
 
@@ -119,6 +129,7 @@ def _period_join(code: str | None):
     p = fund_periods.alias("p")
     joined = funds.outerjoin(p, and_(p.c.fund_id == funds.c.id, p.c.code == (code or "")))
     cols = [p.c.code.label("p_code"), *[p.c[f].label(f"p_{f}") for f in PERIOD_FIELDS]]
+    cols.append(_from_first_price(p).label("p_from_first_price"))
     return p, joined, cols
 
 
@@ -158,11 +169,12 @@ def list_funds(
         r = dict(r)
         items.append(FundListItem(**{k: r[k] for k in FundListItem.model_fields if k in r and k != "period"},
                                   period=period_metrics(r)))
+    comparable = comparable_return(p)
     t = session.execute(
         select(
             func.sum(funds.c.nav_mln), func.sum(p.c.flow_mln), func.sum(p.c.profit_mln), func.sum(p.c.payouts_mln),
-            func.avg(funds.c.ter_pct), func.avg(p.c.return_total_pct), func.count(p.c.return_total_pct),
-            func.percentile_cont(0.5).within_group(p.c.return_total_pct),
+            func.avg(funds.c.ter_pct), func.avg(comparable), func.count(comparable),
+            func.percentile_cont(0.5).within_group(comparable),
         ).select_from(joined).where(*conds)
     ).one()
     totals = {
@@ -288,7 +300,7 @@ def _peers(session: Session, f: dict[str, Any], code: str) -> dict[str, Any]:
     """Where the fund stands among funds of its asset class: medians and ranks for the period."""
     p = fund_periods.alias("p")
     rows = session.execute(
-        select(funds.c.id, funds.c.nav_mln, funds.c.ter_pct, p.c.return_total_pct, p.c.flow_mln)
+        select(funds.c.id, funds.c.nav_mln, funds.c.ter_pct, comparable_return(p), p.c.flow_mln)
         .select_from(funds.outerjoin(p, and_(p.c.fund_id == funds.c.id, p.c.code == code)))
         .where(funds.c.deleted_at.is_(None), funds.c.asset_class == f["asset_class"], funds.c.fund_type == f["fund_type"])
     ).mappings().all()

@@ -2,7 +2,7 @@ import type { Domain } from '@spm/platform'
 
 export const sources = {
   catalog: { format: 'spm.products.v1', collection: 'products', workbook: 'Монитор внешних полок', id: 'product_id' },
-  funds: { format: 'pfm.funds.v1', collection: 'funds', workbook: 'Монитор ОПИФ', id: 'fund_id' },
+  funds: { format: 'pfm.funds.v1', collection: 'funds', workbook: 'Монитор ОПИФ / БПИФ', id: 'fund_id' },
 } as const
 
 export type Envelope = ({

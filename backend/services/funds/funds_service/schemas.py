@@ -110,8 +110,10 @@ class PeriodIn(_Strict):
     start: date | None = Field(None, description="Начало периода (дата рэнкинга)")
     end: date | None = Field(None, description="Конец периода")
     partial: bool | None = Field(None, description="Период ещё не закончился (с начала года / квартала)")
+    from_first_price: bool | None = Field(None, description="С первой доступной оценки внутри периода")
     nav_start_mln: float | None = Field(None, ge=0, description="СЧА на начало, млн руб.")
     nav_end_mln: float | None = Field(None, ge=0, description="СЧА на конец, млн руб.")
+    nav_change_mln: float | None = Field(None, description="Изменение СЧА за период, млн руб.")
     flow_mln: float | None = Field(None, description="Чистый приток (+) / отток (−), млн руб.")
     return_unit_pct: Pct | None = Field(None, ge=-100, description="Доходность пая, %")
     payouts_pct: Pct | None = Field(None, ge=0, description="Выплаты пайщикам, % к цене пая на начало периода")
@@ -129,6 +131,9 @@ class PeriodIn(_Strict):
 
 
 class DistributionIn(_Strict):
+    due_date: date | None = Field(None, description="Срок выплаты по источнику")
+    record_unit_price: float | None = Field(None, ge=0, description="Стоимость пая на дату фиксации, руб.")
+    record_nav_mln: float | None = Field(None, ge=0, description="СЧА на дату фиксации, млн руб.")
     period: str | None = Field(None, max_length=100, description="За какой период выплата: «3 кв. 2026»")
     amount_per_unit: float | None = Field(None, ge=0, description="Доход на 1 пай, руб.")
     pct_of_price: Pct | None = Field(None, ge=0, description="% к цене пая на начало периода")
@@ -341,6 +346,7 @@ class PeriodMetrics(BaseModel):
     start: date | None = None
     end: date | None = None
     partial: bool = False
+    from_first_price: bool = False
     nav_start_mln: float | None = None
     nav_end_mln: float | None = None
     flow_mln: float | None = None

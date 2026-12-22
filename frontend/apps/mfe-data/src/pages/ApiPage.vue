@@ -170,7 +170,7 @@ const endpoints = funds ? [
   { method: 'GET', path: '/api/funds/reference', what: 'Справочники, коды классификаторов и методика', role: 'Просмотр' },
   { method: 'POST', path: '/api/funds/imports/preview', what: 'Проверка файла без записи: что создастся, что изменится, ошибки', role: 'Оператор' },
   { method: 'POST', path: '/api/funds/imports?wait=30', what: 'Загрузка карточек (фоновая задача); wait – подождать результат', role: 'Оператор' },
-  { method: 'POST', path: '/api/funds/imports/convert-excel', what: 'Преобразовать Excel «Монитор ОПИФ» в JSON загрузки (без записи)', role: 'Оператор' },
+  { method: 'POST', path: '/api/funds/imports/convert-excel', what: 'Преобразовать мониторинг ОПИФ или БПИФ из Excel в JSON (без записи)', role: 'Оператор' },
   { method: 'GET', path: '/api/funds/imports/{id}', what: 'Статус и результат загрузки по каждой карточке', role: 'Просмотр' },
   { method: 'POST', path: '/api/funds/funds/{id}/documents', what: 'Прикрепить документ (multipart: file, kind, title, source_url)', role: 'Оператор' },
 ] : [

@@ -7,6 +7,7 @@ export type Query = Record<string, string | number | boolean | null | undefined 
 
 /** Figures of one fund for one period (percent in percent, money in RUB mln). */
 export interface PeriodMetrics {
+  from_first_price?: boolean
   code: string
   title: string
   start: string | null
@@ -82,6 +83,7 @@ export interface PeriodInfo {
 }
 
 export interface PeriodIn {
+  from_first_price?: boolean
   start?: string
   end?: string
   partial?: boolean

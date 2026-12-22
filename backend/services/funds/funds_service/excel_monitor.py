@@ -1,4 +1,4 @@
-"""Converter of the analysts' Excel «Монитор ОПИФ» into a ``pfm.funds.v1`` upload.
+"""Converter of the analysts' Excel monitors (ОПИФ and БПИФ) into a ``pfm.funds.v1`` upload.
 
 Sheets are found by their headers, not by names, so a renamed or reordered sheet still converts:
 
@@ -27,6 +27,7 @@ from datetime import date, datetime
 from typing import Any, Iterable
 
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from . import periods as per
 from . import reference as ref
@@ -37,17 +38,25 @@ EMPTY = {"", "–", "—", "-", "нет данных", "н/д", "n/a", "na", "н
 DATE_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 RANGE_RE = re.compile(r"(\d{2}\.\d{2}\.\d{4})\s*[–—-]\s*(\d{2}\.\d{2}\.\d{4})")
 INVESTFUNDS_RE = re.compile(r"^https?://(?:www\.)?investfunds\.ru/funds/(\d+)/?", re.I)
+ISIN_RE = re.compile(r"\b(?:ISIN|код)\s*[:–—-]?\s*([A-Z]{2}[A-Z0-9]{9}\d)\b", re.I)
+TICKER_RE = re.compile(r"\bтикер\s*[:–—-]?\s*([A-Z][A-Z0-9._-]{0,19})\b", re.I)
+PARTIAL_RE = re.compile(r"(\d{4}\s*г\.?|\d+\s*мес\.?)\s*[-–—:]\s*с\s+(\d{2}\.\d{2}\.\d{4})", re.I)
 
 # metric of a period column, by the words of its header (checked in order)
 PERIOD_METRICS: list[tuple[str, str]] = [
     ("доходность с учетом выплат", "return_total_pct"),
+    ("полная доходность", "return_total_pct"),
     ("доходность пая", "return_unit_pct"),
+    ("изменение цены пая", "return_unit_pct"),
     ("выплаты пайщикам", "payouts_pct"),
+    ("доход на пай, %", "payouts_pct"),
     ("приток", "flow_mln"),
     ("прибыль", "profit_mln"),
+    ("расчетная прибыль", "profit_mln"),
     ("источник", "source"),  # the site's own export: where the figures of the period come from
 ]
 QUARTER_METRICS: list[tuple[str, str]] = [
+    ("изменение сча", "nav_change_mln"),
     ("сча", "nav_end_mln"),
     ("приток", "flow_mln"),
     ("доходность с учетом выплат", "return_total_pct"),
@@ -98,10 +107,10 @@ def _number(v: Any) -> float | None:
     return x / 100 if pct else x
 
 
-def _pct(v: Any) -> float | None:
+def _pct(v: Any, digits: int = 4) -> float | None:
     """Excel fraction → percent (0.1423 → 14.23)."""
     x = _number(v)
-    return None if x is None else round(x * 100, 4)
+    return None if x is None else round(x * 100, digits)
 
 
 def _mln(v: Any) -> float | None:
@@ -198,9 +207,10 @@ def document_link_kind(text: str | None) -> str:
 
 def period_header(header: str) -> tuple[str, str, str | None, str | None] | None:
     """«2026 г.: доходность пая (30.12.2025–30.11.2026)» → ("2026", "return_unit_pct", "2025-12-30", "2026-11-30")."""
-    if ":" not in header:
+    parts = re.split(r"[:·]", header, maxsplit=1)
+    if len(parts) != 2:
         return None
-    label, rest = header.split(":", 1)
+    label, rest = parts
     code = per.from_label(label)
     if code is None:
         return None
@@ -274,7 +284,32 @@ def _is_main(folded: set[str], header: list) -> bool:
 
 
 def _is_quarters(folded: set[str], header: list) -> bool:
-    return "фонд" in folded and sum(1 for h in header if h and quarter_header(h)) >= 2
+    return "фонд" in folded and any(
+        quarter_header(h) or ("показатель" in folded and _quarter_code(h)) for h in folded
+    )
+
+
+def _quarter_code(header: str) -> str | None:
+    code = per.from_label(header)
+    return code if code and per.parse(code).kind == "quarter" else None
+
+
+def _metric_value(cell, metric: str, warnings: list[str]):
+    """Distinguish missing observations from unrecognised numbers and Excel errors."""
+    raw = cell.value
+    if metric == "source":
+        return _meaningful(raw)
+    if metric in PCT_FIELDS:
+        value = _pct(raw)
+    elif metric in ("management_pct", "infrastructure_pct", "other_pct", "ter_pct"):
+        value = _pct(raw, 8)  # e.g. 0.00064% is a real fee
+    else:
+        value = _mln(raw)
+    if value is None and _meaningful(raw) and not _fold(raw).startswith(
+        ("фонд еще не сформирован", "фонда еще не было", "неполный период", "нет данных:", "нет в рэнкинге")
+    ):
+        warnings.append(f"Лист «{cell.parent.title}», {cell.coordinate}: не удалось прочитать число «{raw}»")
+    return value
 
 
 def _is_payouts(folded: set[str], header: list) -> bool:
@@ -283,6 +318,30 @@ def _is_payouts(folded: set[str], header: list) -> bool:
 
 def _is_gaps(folded: set[str], header: list) -> bool:
     return "фонд" in folded and "что не так" in folded
+
+
+def _is_reconciliation(folded: set[str], header: list) -> bool:
+    return {"фонд", "investfunds"} <= folded and any(re.match(r"^пай \d{2}\.", h) for h in folded)
+
+
+def _warn_uncalculated(content: bytes, sheets: list[_Sheet], warnings: list[str]) -> None:
+    """Excel may save formulas without cached results. Empty text results have type 'str'."""
+    formulas = load_workbook(io.BytesIO(content), read_only=True, keep_links=False)
+    try:
+        for sh in sheets:
+            missing = []
+            for row in formulas[sh.ws.title].iter_rows(min_row=2):
+                for cell in row:
+                    if cell.data_type != "f":
+                        continue
+                    cached = sh.ws[cell.coordinate]
+                    if cached.value is None and cached.data_type == "n":
+                        missing.append(cell.coordinate)
+            if missing:
+                warnings.append(f"Лист «{sh.ws.title}»: у {len(missing)} формул нет сохранённого результата "
+                                f"({', '.join(missing[:5])}). Пересчитайте книгу в Excel и сохраните перед загрузкой.")
+    finally:
+        formulas.close()
 
 
 def convert_workbook(content: bytes, filename: str | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -300,31 +359,41 @@ def convert_workbook(content: bytes, filename: str | None = None) -> tuple[dict[
     cards, as_of = _main_cards(main, warnings)
     if not cards:
         raise ValueError(f"На листе «{main.ws.title}» нет строк с фондами")
-    by_name = {name_key(c["management_company"], c["name"]): c for c in cards}
+    by_key = {c["key"]: c for c in cards if c.get("key")}
     by_fund = {}
     for c in cards:
         by_fund.setdefault(name_key(None, c["name"]), []).append(c)
 
-    def lookup(fund: str | None, company: str | None, where: str) -> dict[str, Any] | None:
+    def lookup(fund: str | None, company: str | None, where: str, key: str | None = None) -> dict[str, Any] | None:
         if not fund:
             return None
-        card = by_name.get(name_key(company, fund)) if company else None
-        if card is None:
-            same = by_fund.get(name_key(None, fund)) or []
-            card = same[0] if len(same) == 1 else None
-        if card is None:
-            warnings.append(f"{where}: фонд «{fund}» не найден на листе «{main.ws.title}» – строка пропущена")
-        return card
+        same = by_fund.get(name_key(None, fund), [])
+        if key:
+            same = [c for c in same if c is by_key.get(key)]
+        elif len(same) > 1 and _meaningful(company):
+            same = [c for c in same if name_key(c["management_company"], fund) == name_key(company, fund)]
+        if len(same) == 1:
+            return same[0]
+        reason = "найден несколько раз" if same else "не найден"
+        warnings.append(f"{where}: фонд «{fund}» {reason} на листе «{main.ws.title}» – строка пропущена")
+        return None
 
-    for sheet in _find_sheets(wb, _is_quarters):
-        if sheet.ws is not main.ws:
-            _quarters(sheet, lookup, warnings)
-    for sheet in _find_sheets(wb, _is_payouts):
+    quarters = [s for s in _find_sheets(wb, _is_quarters) if s.ws is not main.ws]
+    payouts = _find_sheets(wb, _is_payouts)
+    checks = _find_sheets(wb, _is_reconciliation)
+    _warn_uncalculated(content, [main, *quarters, *payouts, *checks], warnings)
+    for sheet in quarters:
+        _quarters(sheet, lookup, warnings)
+    for sheet in payouts:
         _payouts(sheet, lookup, warnings)
     for ws in wb.worksheets:
         _official_returns(ws, lookup, warnings)
     for sheet in _find_sheets(wb, _is_gaps):
         _gaps(sheet, lookup)
+    if checks:
+        bounds = _period_bounds(payouts, warnings)
+        for sheet in checks:
+            _reconcile(sheet, cards, bounds, warnings)
 
     envelope = {
         "format": FORMAT,
@@ -343,10 +412,16 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
     as_of = _date(nav_header)
     i_class = sh.find("Класс активов", "Объект инвестирования")
     i_type = sh.find("Тип фонда")
+    i_ticker, i_isin = sh.find("Тикер"), sh.find("ISIN")
+    i_traded, i_exchange = sh.find("Паи торгуются на бирже"), sh.find("Биржа:", startswith=True)
+    i_first_return = sh.find("Доходность новых фондов с первой оценки", startswith=True)
+    i_first_date = sh.find("Дата первой оценки", startswith=True)
+    i_partial = sh.find("Неполные периоды", startswith=True)
     i_strategy = sh.find("Тип стратегии", startswith=True)
     i_spec, i_geo = sh.find("Специализация"), sh.find("География")
     i_payouts = sh.find("Выплаты дохода пайщикам", "Выплаты дохода")
-    i_rank = sh.find("Место", startswith=True)
+    i_exchange_rank = sh.find("Место по СЧА среди БПИФ", startswith=True)
+    i_rank = sh.find("Место по СЧА среди ОПИФ и БПИФ", "Место", startswith=True)
     rank_universe = None
     if i_rank is not None:
         m = re.search(r"(среди .+|\(.+\))$", sh.header[i_rank])
@@ -372,6 +447,10 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
     for i, h in enumerate(sh.header):
         if h and (p := period_header(h)):
             period_cols.append((i, *p))
+        elif h and (per.from_label(h) or re.match(r"^\d+\s*(?:мес|г\.|год)", _fold(h))):
+            if any(_meaningful(row[i].value) and not _fold(row[i_fund].value).startswith("итого") for row in sh.rows()):
+                warnings.append(f"Лист «{sh.ws.title}», столбец {get_column_letter(i + 1)}: "
+                                f"показатель «{h}» не распознан, данные не загружены")
 
     if i_type is None:
         warnings.append("В таблице нет столбца «Тип фонда» – все фонды записаны как ОПИФ (открытые)")
@@ -385,15 +464,17 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
             c = cell(i)
             return c.value if c is not None else None
 
+        def number(i, metric):
+            return _metric_value(row[i], metric, warnings) if i is not None else None
+
         fund, company = _text(v(i_fund)), _text(v(i_company))
-        if not fund or not company or _fold(fund).startswith("итого"):
+        if not fund or _fold(fund).startswith("итого"):
             continue
         rowno = row[0].row
-        nk = name_key(company, fund)
-        if nk in seen:
-            warnings.append(f"Строка {rowno}: фонд «{fund}» ({company}) повторяется – вторая строка пропущена")
+        if not company:
+            if _number(v(i_nav)) is not None:
+                warnings.append(f"Строка {rowno} («{fund}»): нет управляющей компании, строка пропущена")
             continue
-        seen.add(nk)
 
         def classify(classifier: str, value: Any, default: str | None = None) -> str | None:
             s = _meaningful(value)
@@ -404,8 +485,25 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
 
         strategy = _meaningful(v(i_strategy))
         payout_text = _text(v(i_payouts))
-        nav = _mln(v(i_nav))
+        nav = number(i_nav, "nav_mln")
+        exchange = _meaningful(v(i_exchange))
+        ticker, isin = _meaningful(v(i_ticker)), _meaningful(v(i_isin))
+        for pattern, explicit, label in ((ISIN_RE, isin, "ISIN"), (TICKER_RE, ticker, "тикер")):
+            match = pattern.search(exchange or "")
+            if not match:
+                continue
+            code = match.group(1).upper()
+            if explicit and explicit.upper() != code:
+                warnings.append(f"Строка {rowno} («{fund}»): {label} «{explicit}» отличается от «{code}» в описании биржи")
+            elif label == "ISIN":
+                isin = code
+            else:
+                ticker = code
+        if exchange and re.search(r"\bISIN\b", exchange, re.I) and not isin:
+            warnings.append(f"Строка {rowno} («{fund}»): в описании биржи не распознан ISIN")
         investfunds_url = _hyperlink(cell(i_investfunds))
+        if not investfunds_url and INVESTFUNDS_RE.match(_text(v(i_investfunds)) or ""):
+            investfunds_url = _text(v(i_investfunds))
         investfunds_id = None
         if investfunds_url:
             m = INVESTFUNDS_RE.match(investfunds_url)
@@ -414,17 +512,22 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
             else:
                 warnings.append(f"Строка {rowno} («{fund}»): ссылка investfunds без номера фонда – {investfunds_url}")
 
+        identity = _meaningful(v(i_key)) or (f"investfunds:{investfunds_id}" if investfunds_id else name_key(company, fund))
+        if identity in seen:
+            warnings.append(f"Строка {rowno}: фонд «{fund}» ({company}) повторяется – вторая строка пропущена")
+            continue
+        seen.add(identity)
         periods: dict[str, dict[str, Any]] = {}
         for i, code, metric, start, end in period_cols:
-            if metric == "source":
-                value = _meaningful(v(i))
-            else:
-                value = _pct(v(i)) if metric in PCT_FIELDS else _mln(v(i))
+            value = number(i, metric)
             p = periods.setdefault(code, {})
             if start and end:
                 p.setdefault("start", start)
                 p.setdefault("end", end)
             if value is not None:
+                if metric in p and p[metric] != value:
+                    warnings.append(f"Строка {rowno} («{fund}»): повтор показателя «{sh.header[i]}», оставлено первое значение")
+                    continue
                 p[metric] = value
         for code, p in list(periods.items()):
             if not any(k not in ("start", "end", "source") for k in p):
@@ -435,13 +538,13 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
         links = []
         for i, kind in ((i_uk_page, "uk_page"), (i_presentation, "presentation"), (i_docs, None),
                         (i_investfunds, "investfunds")):
-            url = _hyperlink(cell(i))
+            url = investfunds_url if kind == "investfunds" else _hyperlink(cell(i))
             if not url:
                 continue
             text = _meaningful(v(i))
             links.append({
                 "kind": kind or document_link_kind(text),
-                "title": text if text and _fold(text) not in ("investfunds", "сайт ук") else None,
+                "title": text if text and text != url and _fold(text) not in ("investfunds", "сайт ук") else None,
                 "url": url[:2000],
             })
 
@@ -452,6 +555,21 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
             gaps = f"{gaps}; {note}" if gaps else note
 
         fund_as_of = _date(v(i_as_of)) or as_of
+        if (first_return := number(i_first_return, "return_unit_pct")) is not None:
+            si = periods.setdefault("SI", {})
+            si.setdefault("return_unit_pct", first_return)
+            si.setdefault("start", _date(v(i_first_date)))
+            si.setdefault("end", _date(sh.header[i_first_return]) or fund_as_of)
+            si["note"] = "С первой оценки пая"
+        if partial := _meaningful(v(i_partial)):
+            parsed = False
+            for label, first in PARTIAL_RE.findall(partial):
+                code = per.from_label(label)
+                if code in periods and _date(first):
+                    _from_first_price(periods[code], _date(first))
+                    parsed = True
+            if not parsed:
+                warnings.append(f"Строка {rowno} («{fund}»): не распознаны неполные периоды «{partial}»")
         if fund_as_of != as_of:
             for p in periods.values():
                 if p.get("nav_end_mln") == nav and p.get("end") == as_of:
@@ -461,6 +579,8 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
             "name": fund,
             "management_company": company,
             "investfunds_id": investfunds_id,
+            "ticker": ticker,
+            "isin": isin,
             "fund_type": classify("fund_type", v(i_type), "open"),
             "status": classify("status", v(i_status), "active"),
             "investor_access": classify("investor_access", v(i_access)),
@@ -479,10 +599,10 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
                 "source": _meaningful(v(i_payout_source)),
             },
             "fees": {
-                "management_pct": _pct(v(i_fee)),
-                "infrastructure_pct": _pct(v(i_infra)),
-                "other_pct": _pct(v(i_other)),
-                "ter_pct": _pct(v(i_ter)),
+                "management_pct": number(i_fee, "management_pct"),
+                "infrastructure_pct": number(i_infra, "infrastructure_pct"),
+                "other_pct": number(i_other, "other_pct"),
+                "ter_pct": number(i_ter, "ter_pct"),
             },
             "snapshot": {
                 "as_of": fund_as_of,
@@ -491,6 +611,13 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
                 "nav_rank_universe": rank_universe,
             },
             "periods": periods,
+            "extra": {
+                "exchange_traded": _text(v(i_traded)),
+                "exchange_details": exchange,
+                "exchange_nav_rank": number(i_exchange_rank, "nav_rank"),
+                "exchange_rank_date": _date(sh.header[i_exchange_rank]) if i_exchange_rank is not None else None,
+                "partial_periods": _meaningful(v(i_partial)),
+            },
             "links": links,
             "quality": {
                 "uk_link_status": classify("uk_link_status", v(i_uk_status)),
@@ -508,33 +635,150 @@ def _main_cards(sh: _Sheet, warnings: list[str]) -> tuple[list[dict[str, Any]], 
     return cards, as_of
 
 
+def _from_first_price(period: dict, start: str) -> None:
+    period.update(start=start, partial=True, from_first_price=True)
+
+
+def _period_bounds(sheets: list[_Sheet], warnings: list[str]) -> dict[str, tuple[str, str]]:
+    """Explicit ranges in the second «Фонд | Период | Доход на 1 пай» table."""
+    ranges = {}
+    for sh in sheets:
+        in_table = False
+        for row in sh.rows():
+            if len(row) < 3:
+                break
+            label = _fold(row[1].value)
+            if label == "период" and _fold(row[0].value) == "фонд" and _fold(row[2].value).startswith("доход на"):
+                in_table = True
+            elif in_table and not _text(row[0].value):
+                break
+            elif in_table and (code := per.from_label(label)) and (m := RANGE_RE.search(label)):
+                if (start := _date(m[1])) and (end := _date(m[2])) and start <= end:
+                    ranges.setdefault(code, set()).add((start, end))
+    for code, pairs in ranges.items():
+        if len(pairs) > 1:
+            warnings.append(f"В таблице выплат разные границы периода {code}. Проверьте даты в карточках")
+    return {code: next(iter(pairs)) for code, pairs in ranges.items() if len(pairs) == 1}
+
+
+def _reconcile(sh: _Sheet, cards: list[dict], bounds: dict[str, tuple[str, str]], warnings: list[str]) -> None:
+    """V4/V6 give the observation dates in the «Пай» and «СЧА» headers, not the period captions.
+    Only enrich periods already present in the monitor. Do not infer missing returns from prices.
+    """
+    by_id = {c["investfunds_id"]: c for c in cards if c.get("investfunds_id")}
+    i_id, i_name = sh.find("Investfunds"), sh.find("Фонд")
+    i_first = sh.find("Дата первой стоимости", startswith=True)
+    dates = {}
+    nav = {}
+    paid = {}
+    for h, i in sh.col.items():
+        if (d := _date(h)) and h.startswith("пай "):
+            dates[d] = i
+        elif d and h.startswith("сча "):
+            nav[d] = i
+        elif m := re.match(r"выплаты за (\d{4}|\d+ мес).*млн", h):
+            code = m[1] if m[1].isdigit() else per.from_label(m[1])
+            paid[code] = i
+    # The 12M observation can precede the snapshot. Require a unique pair of ranking dates.
+    trailing = [(a, b) for a in nav for b in nav if a in dates and b in dates
+                and a[5:7] == b[5:7] and int(b[:4]) == int(a[:4]) + 1 and abs(int(a[-2:]) - int(b[-2:])) <= 7]
+    if "12M" not in bounds and len(trailing) != 1 and any("12M" in c["periods"] for c in cards):
+        warnings.append(f"Лист «{sh.ws.title}»: не удалось однозначно определить даты за 12 месяцев")
+    year_ends = {int(d[:4]): d for d in sorted(dates) if d[5:7] == "12" and int(d[-2:]) >= 24}
+    for row in sh.rows():
+        if _fold(row[i_name].value) == "ячейка" and _fold(row[i_id].value) == "фонд":
+            break
+        if not _text(row[i_name].value) or not any(_number(row[i].value) is not None for i in dates.values()):
+            continue  # skip footnotes and the edit log below the table
+        url = _hyperlink(row[i_id]) or _text(row[i_id].value)
+        match = INVESTFUNDS_RE.match(url or "")
+        card = by_id.get(int(match[1])) if match else None
+        if not card or name_key(None, row[i_name].value) != name_key(None, card["name"]):
+            warnings.append(f"Лист «{sh.ws.title}», строка {row[0].row}: проверьте название и ссылку Investfunds")
+            continue
+        snap = card["snapshot"]
+        as_of = snap["as_of"]
+        if not as_of:
+            continue
+        if as_of in dates:
+            snap["unit_price"] = _number(row[dates[as_of]].value)
+        first = _date(row[i_first].value) if i_first is not None else None
+        for code, p in card["periods"].items():
+            if code in bounds:
+                start, end = bounds[code]
+            elif code.isdigit() and len(code) == 4:
+                start = year_ends.get(int(code) - 1)
+                end = as_of if code == as_of[:4] else year_ends.get(int(code))
+            elif code == "12M" and len(trailing) == 1:
+                start, end = trailing[0]
+            else:
+                continue
+            if not start or not end:
+                continue
+            p.setdefault("end", end)
+            if first and start < first <= end and start in dates and _number(row[dates[start]].value) is None:
+                _from_first_price(p, first)
+            p.setdefault("start", start)
+            if not p.get("from_first_price"):
+                # A previously short rolling period can become complete in a later merge.
+                p["from_first_price"] = False
+                p["partial"] = per.is_partial(per.parse(code), date.fromisoformat(p["end"]))
+            for field, d in (("nav_start_mln", p["start"]), ("nav_end_mln", p["end"])):
+                if d in nav and (value := _metric_value(row[nav[d]], field, warnings)) is not None:
+                    p.setdefault(field, value)
+            if code in paid:
+                p["payouts_mln"] = _metric_value(row[paid[code]], "payouts_mln", warnings)
+
+
 def _quarters(sh: _Sheet, lookup, warnings: list[str]) -> None:
     i_fund, i_company = sh.find("Фонд"), sh.find("Управляющая компания")
-    cols = [(i, *q) for i, h in enumerate(sh.header) if h and (q := quarter_header(h))]
+    i_metric = sh.find("Показатель")
+    i_key = sh.find("Ключ")
+    cols = [(i, code, quarter_header(h)) for i, h in enumerate(sh.header) if h and (code := _quarter_code(h))]
+    unknown = set()
     for row in sh.rows():
         fund = _text(row[i_fund].value) if i_fund is not None and i_fund < len(row) else None
         company = _text(row[i_company].value) if i_company is not None and i_company < len(row) else None
-        if not fund or _fold(fund).startswith("итого") or not company:
+        if not fund or _fold(fund).startswith("итого") or not any(_meaningful(row[i].value) for i, _, _ in cols):
             continue
-        card = lookup(fund, company, f"Лист «{sh.ws.title}», строка {row[0].row}")
+        key = _meaningful(row[i_key].value) if i_key is not None else None
+        card = lookup(fund, company, f"Лист «{sh.ws.title}», строка {row[0].row}", key)
         if card is None:
             continue
         periods = card.setdefault("periods", {})
-        for i, code, metric in cols:
-            value = _pct(row[i].value) if metric in PCT_FIELDS else _mln(row[i].value)
+        label = _fold(row[i_metric].value) if i_metric is not None else ""
+        row_metric = next((m for words, m in QUARTER_METRICS if label.startswith(words)), None)
+        for i, code, parsed in cols:
+            metric = parsed[1] if parsed else row_metric
+            if metric is None:
+                title = label or sh.header[i]
+                if title not in unknown and _meaningful(row[i].value):
+                    warnings.append(f"Лист «{sh.ws.title}», {row[i].coordinate}: квартальный показатель "
+                                    f"«{title}» не распознан, данные не загружены")
+                    unknown.add(title)
+                continue
+            value = _metric_value(row[i], metric, warnings)
             if value is None:
                 continue
-            periods.setdefault(code, {}).setdefault(metric, value)
+            period = periods.setdefault(code, {})
+            if period.setdefault(metric, value) != value:
+                warnings.append(f"Лист «{sh.ws.title}», {row[i].coordinate}: повтор показателя за {code}, "
+                                "оставлено первое значение")
 
 
 def _payouts(sh: _Sheet, lookup, warnings: list[str]) -> None:
     i_fund, i_company = sh.find("Фонд"), sh.find("Управляющая компания")
     i_period, i_date = sh.find("Квартал", "Период"), sh.find("Дата фиксации реестра")
+    i_key = sh.find("Ключ")
     i_amount = sh.find("Доход на 1 пай", startswith=True)
     i_pct = sh.find("% к цене пая", startswith=True)
     i_units = sh.find("Число паёв", "Число паев", startswith=True)
     i_sum = sh.find("Сумма выплаты", startswith=True)
     i_source, i_status, i_comment = sh.find("Источник"), sh.find("Статус"), sh.find("Комментарий")
+    i_url = sh.find("Ссылка на источник сверки")
+    i_due = sh.find("Срок выплаты по источнику")
+    i_price = sh.find("Пай на отсечку", startswith=True)
+    i_nav = sh.find("СЧА на отсечку", startswith=True)
 
     def val(row, i):
         return row[i].value if i is not None and i < len(row) else None
@@ -561,14 +805,19 @@ def _payouts(sh: _Sheet, lookup, warnings: list[str]) -> None:
             break
         record_date = _date(v(i_date))
         if record_date is None:
+            if _number(v(i_amount)) is not None or _number(v(i_sum)) is not None:
+                warnings.append(f"Лист «{sh.ws.title}», строка {row[0].row}: сумма выплаты без даты фиксации, строка пропущена")
             continue  # «нет данных»: the gap is described in the fund's «Пробелы»
-        card = lookup(fund, _text(v(i_company)), f"Лист «{sh.ws.title}», строка {row[0].row}")
+        card = lookup(fund, _text(v(i_company)), f"Лист «{sh.ws.title}», строка {row[0].row}", _meaningful(v(i_key)))
         if card is None:
             continue
         dist = card.setdefault("distributions", {})
         key, n = record_date, 2
         while key in dist:
             key, n = f"{record_date}#{n}", n + 1
+        url = _hyperlink(row[i_source]) if i_source is not None else None
+        if not url and i_url is not None:
+            url = _hyperlink(row[i_url]) or _meaningful(v(i_url))
         dist[key] = {
             "period": _meaningful(v(i_period)),
             "amount_per_unit": _number(v(i_amount)),
@@ -577,7 +826,10 @@ def _payouts(sh: _Sheet, lookup, warnings: list[str]) -> None:
             "amount_mln": _mln(v(i_sum)),
             "status": _meaningful(v(i_status)),
             "source": _meaningful(v(i_source)),
-            "source_url": _hyperlink(row[i_source]) if i_source is not None and i_source < len(row) else None,
+            "source_url": url if url and re.match("^https?://", url, re.I) else None,
+            "due_date": _date(v(i_due)),
+            "record_unit_price": _number(v(i_price)),
+            "record_nav_mln": _mln(v(i_nav)),
             "comment": _meaningful(v(i_comment)),
         }
 
@@ -630,6 +882,8 @@ def _gaps(sh: _Sheet, lookup) -> None:
         what, comment = _meaningful(v(i_what)), _meaningful(v(i_comment))
         if not what and not comment:
             continue
+        if _fold(fund) in {"все фонды", "выбыли у порога"} and not _meaningful(v(i_company)):
+            continue  # workbook-level observations, not individual fund discrepancies
         card = lookup(fund, _text(v(i_company)), f"Лист «{sh.ws.title}», строка {row[0].row}")
         if card is None:
             continue

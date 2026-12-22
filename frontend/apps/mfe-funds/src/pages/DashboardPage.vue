@@ -17,7 +17,7 @@
 
     <el-empty v-if="data && !data.kpi.funds" description="Фондов в выборке нет">
       <el-button v-if="activeFilterCount(filters)" @click="apply(filtersFromQuery({}))">Сбросить фильтры</el-button>
-      <el-button v-else-if="canUpload" type="primary" @click="$router.push('/data/funds/upload')">Загрузить Excel «Монитор ОПИФ»</el-button>
+      <el-button v-else-if="canUpload" type="primary" @click="$router.push('/data/funds/upload')">Загрузить Excel ОПИФ или БПИФ</el-button>
     </el-empty>
 
     <template v-else-if="data">

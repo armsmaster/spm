@@ -22,7 +22,7 @@ from spm_common.db import get_session
 from . import periods as per
 from . import reference as ref
 from .filters import FundFilters
-from .funds_api import _check_period, available_periods, default_period
+from .funds_api import _check_period, available_periods, comparable_return, default_period
 from .models import fund_periods, funds
 
 router = APIRouter(tags=["dashboard"])
@@ -92,8 +92,10 @@ def load(session: Session, f: FundFilters) -> tuple[list[dict[str, Any]], dict[A
     ]
     ids = [r["id"] for r in rows]
     by_fund: dict[Any, dict[str, dict[str, Any]]] = defaultdict(dict)
+    metrics = [comparable_return(fund_periods) if c.name == "return_total_pct" else c for c in fund_periods.c]
+    figures = select(*metrics).select_from(fund_periods.join(funds))
     for i in range(0, len(ids), 1000):
-        for p in session.execute(select(fund_periods).where(fund_periods.c.fund_id.in_(ids[i:i + 1000]))).mappings():
+        for p in session.execute(figures.where(fund_periods.c.fund_id.in_(ids[i:i + 1000]))).mappings():
             by_fund[p["fund_id"]][p["code"]] = dict(p)
     return rows, by_fund
 
