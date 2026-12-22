@@ -1,6 +1,6 @@
 {
   "realm": "spm",
-  "displayName": "Монитор структурных продуктов",
+  "displayName": "Монитор инвестиционных продуктов",
   "enabled": true,
   "sslRequired": "external",
   "internationalizationEnabled": true,

@@ -9,7 +9,7 @@
 #
 # Business services get INSERT on audit.* (audit records are written in the same
 # transaction as the data change), DML on tasks.* (shared task queue) and
-# SELECT/UPDATE on auth.* (personal access tokens are verified by every service).
+# SELECT on auth.* and UPDATE on api_tokens.last_used_at (personal access tokens are verified by every service).
 set -eu
 
 : "${POSTGRES_HOST:=postgres}"
@@ -56,11 +56,16 @@ SELECT format('GRANT USAGE ON SCHEMA audit, tasks, auth TO %I', :'role') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA audit GRANT INSERT ON TABLES TO %I', :'role') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA audit GRANT USAGE ON SEQUENCES TO %I', :'role') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA tasks GRANT SELECT, INSERT, UPDATE ON TABLES TO %I', :'role') \gexec
-SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA auth GRANT SELECT, UPDATE ON TABLES TO %I', :'role') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA auth REVOKE UPDATE ON TABLES FROM %I', :'role') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE spm_admin IN SCHEMA auth GRANT SELECT ON TABLES TO %I', :'role') \gexec
 SELECT format('GRANT INSERT ON ALL TABLES IN SCHEMA audit TO %I', :'role') \gexec
 SELECT format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA audit TO %I', :'role') \gexec
 SELECT format('GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA tasks TO %I', :'role') \gexec
-SELECT format('GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA auth TO %I', :'role') \gexec
+SELECT format('GRANT SELECT ON ALL TABLES IN SCHEMA auth TO %I', :'role') \gexec
+SELECT format('REVOKE UPDATE ON auth.api_tokens FROM %I', :'role')
+ WHERE to_regclass('auth.api_tokens') IS NOT NULL \gexec
+SELECT format('GRANT UPDATE (last_used_at) ON auth.api_tokens TO %I', :'role')
+ WHERE to_regclass('auth.api_tokens') IS NOT NULL \gexec
 SQL
   echo "db-init: service '$svc' -> role $role, schema $schema"
 done

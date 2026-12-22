@@ -1,4 +1,4 @@
-# Монитор структурных продуктов (SPM).
+# Монитор инвестиционных продуктов (SPM).
 #
 #   python scripts/gen-env.py        # once: creates .env with random secrets
 #   docker compose up -d --build     # main branch: builds images (docker-compose.override.yml)
@@ -47,6 +47,14 @@ x-catalog-env: &catalog-env
   DOCUMENTS_DIR: /data/documents
   MAX_DOCUMENT_MB: ${MAX_DOCUMENT_MB:-50}
 
+x-funds-env: &funds-env
+  <<: *backend-env
+  SERVICE_NAME: funds
+  API_PREFIX: /api/funds
+  DATABASE_URL: postgresql+psycopg://spm_funds:${DB_PASSWORD_FUNDS}@postgres:5432/${POSTGRES_DB:-spm}
+  DOCUMENTS_DIR: /data/documents
+  MAX_DOCUMENT_MB: ${MAX_DOCUMENT_MB:-50}
+
 services:
   # ------------------------------------------------------------------ data
   postgres:
@@ -74,9 +82,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-spm}
       POSTGRES_SUPERUSER: ${POSTGRES_SUPERUSER:-postgres}
       POSTGRES_SUPERUSER_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
-      BUSINESS_SERVICES: catalog
+      BUSINESS_SERVICES: catalog funds
       DB_PASSWORD_KEYCLOAK: ${DB_PASSWORD_KEYCLOAK:?}
       DB_PASSWORD_ADMIN: ${DB_PASSWORD_ADMIN:?}
+      DB_PASSWORD_FUNDS: ${DB_PASSWORD_FUNDS:?add it with python scripts/gen-env.py --update}
       DB_PASSWORD_CATALOG: ${DB_PASSWORD_CATALOG:?add it with python scripts/gen-env.py --update}
     volumes:
       - ./infra/postgres/db-init.sh:/init/db-init.sh:ro
@@ -213,6 +222,34 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  # Catalog of mutual funds: cards, period figures (NAV, flows, returns, payouts), uploads
+  # (JSON / Excel «Монитор ОПИФ»), documents, market overview aggregates.
+  funds:
+    image: ${SPM_IMAGE_PREFIX:-local}/spm-funds:${SPM_VERSION:-latest}
+    environment: *funds-env
+    volumes:
+      - funds-documents:/data/documents
+    depends_on:
+      admin: # owns audit/tasks/auth schemas
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  # Background tasks of the fund catalog: upload processing, data-quality report.
+  funds-worker:
+    image: ${SPM_IMAGE_PREFIX:-local}/spm-funds:${SPM_VERSION:-latest}
+    command: ["python", "-m", "funds_service.worker"]
+    environment: *funds-env
+    volumes:
+      - funds-documents:/data/documents
+    healthcheck:
+      disable: true
+    depends_on:
+      funds:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
   # ------------------------------------------------------------------ frontend (shell + microfrontends)
   shell:
     image: ${SPM_IMAGE_PREFIX:-local}/spm-web-shell:${SPM_VERSION:-latest}
@@ -221,6 +258,11 @@ services:
 
   mfe-market:
     image: ${SPM_IMAGE_PREFIX:-local}/spm-web-mfe-market:${SPM_VERSION:-latest}
+    logging: *logging
+    restart: unless-stopped
+
+  mfe-funds:
+    image: ${SPM_IMAGE_PREFIX:-local}/spm-web-mfe-funds:${SPM_VERSION:-latest}
     logging: *logging
     restart: unless-stopped
 
@@ -311,4 +353,5 @@ volumes:
   pg-data:
   es-data:
   documents:
+  funds-documents:
   fluent-bit-buffer:
