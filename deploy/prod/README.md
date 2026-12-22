@@ -33,7 +33,7 @@ docker compose ps                   # все сервисы running/healthy че
 | `SPM_PUBLIC_URL` | адрес, который пользователи вводят в браузере (`https://spm.bank.ru`). Шлюз отвечает **только** на запросы с этим именем хоста; из него же строятся ссылки-приглашения и издатель токенов Keycloak |
 | `GATEWAY_PORT` | порт шлюза на `127.0.0.1`, куда ходит реверс-прокси; на машине с другими системами — свободный порт |
 | `GATEWAY_BIND` | `127.0.0.1` (по умолчанию) — шлюз доступен только с этой машины; `0.0.0.0` — только если прокси нет |
-| `SPM_IMAGE_PREFIX`, `SPM_VERSION` | откуда и какую версию образов брать: `docker.io/edwardgordin`, `0.2.0` |
+| `SPM_IMAGE_PREFIX`, `SPM_VERSION` | откуда и какую версию образов брать: `docker.io/edwardgordin`, `0.2.1` |
 | `DOCKERHUB_MIRROR`, `QUAY_MIRROR` | зеркала реестров в корпоративном контуре |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | исходящий прокси для контейнеров (если нужен) |
 | `FLUENTBIT_PORT` | порт приёма логов на `127.0.0.1`; поменяйте, если 24224 занят другой системой |
@@ -144,13 +144,33 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8096/                 
 
 ## Обновление
 
+### С 0.2.0 до 0.2.1
+
+Версия 0.2.1 исправляет импорт Excel ОПИФ и БПИФ. Схема БД не меняется. Сохраните резервную копию
+БД и `.env`. В каталоге установки на ветке `prod` выполните
+
+```bash
+git pull --ff-only
+sed -i 's/^SPM_VERSION=.*/SPM_VERSION=0.2.1/' .env
+grep -Fx 'SPM_VERSION=0.2.1' .env
+docker compose config --quiet
+docker compose pull && docker compose up -d
+docker compose ps
+```
+
+После обновления заново выберите исходные книги по одной в разделе «Загрузка фондов».
+Режим «Обновить только переданные поля» сохранит прежние периоды. Если загрузчик обнаружит конфликт
+ключа и номера Investfunds, проверьте историю карточки. Обновление не разделяет ранее объединённые карточки автоматически.
+
+### С 0.1.x
+
 Перед обновлением с 0.1.x сделайте резервную копию БД, тома `spm_documents`, конфигурации и `.env`.
 Используйте тот же проект Compose и существующий realm `spm`.
 
 ```bash
 git pull                                   # новая версия docker-compose.yml и infra/
 python3 scripts/gen-env.py --update        # добавит в .env переменные, появившиеся в новой версии
-sed -i 's/^SPM_VERSION=.*/SPM_VERSION=0.2.0/' .env
+sed -i 's/^SPM_VERSION=.*/SPM_VERSION=0.2.1/' .env
 # При работе с прокси добавьте funds,funds-worker,mfe-funds в существующий NO_PROXY в .env
 docker compose config --quiet
 docker compose pull && docker compose up -d
