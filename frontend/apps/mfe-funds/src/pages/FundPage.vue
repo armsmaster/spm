@@ -6,7 +6,7 @@
         <div class="head-main">
           <el-button text @click="back"><el-icon><ArrowLeft /></el-icon>&nbsp;Назад</el-button>
           <div class="crumbs">
-            <span class="dot" :style="{ background: classColor(f.asset_class) }" />
+            <span class="dot" :style="{ background: companyColor(f.management_company) }" />
             <router-link :to="{ path: PATHS.catalog, query: { management_company: f.management_company } }" class="company">{{ f.management_company }}</router-link>
             <span v-if="d.management_company_full" class="muted">· {{ d.management_company_full }}</span>
           </div>
@@ -347,7 +347,10 @@
         </template>
         <el-table :data="f.similar" size="small" class="clickable" @row-click="(r: FundListItem) => $router.push(PATHS.fund(r.id))">
           <el-table-column label="Фонд" min-width="240">
-            <template #default="{ row }"><b>{{ row.name }}</b> <span class="muted">{{ row.management_company }}</span></template>
+            <template #default="{ row }">
+              <b>{{ row.name }}</b>
+              <span class="muted"><span class="dot sm" :style="{ background: companyColor(row.management_company) }" />{{ row.management_company }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="СЧА, млн" width="100" align="right"><template #default="{ row }">{{ mln(row.nav_mln) }}</template></el-table-column>
           <el-table-column :label="`С выплатами, % (${sel?.title || periodCode})`" width="170" align="right">
@@ -372,7 +375,7 @@ import { getPlatform, Role } from '@spm/platform'
 
 import { api, type Card, type CardPeriod, type DocumentInfo, type FundDetail, type FundListItem, type PeriodInfo, type Revision } from '../api'
 import {
-  barEnd, blnTick, categoryAxis, classColor, esc, INK, INK_2, legendBase, MUTED, quarterAxisLabel, SERIES, signColor, textStyle,
+  barEnd, blnTick, categoryAxis, classColor, companyColor, esc, INK, INK_2, legendBase, MUTED, quarterAxisLabel, SERIES, signColor, textStyle,
   tooltipBase, valueAxis,
 } from '../charts'
 import { compare, COMPARE_MAX, inCompare, toggleCompare } from '../compare'

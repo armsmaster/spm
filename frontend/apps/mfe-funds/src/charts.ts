@@ -4,6 +4,9 @@
  * whatever the filters (color follows the entity, never its rank). Net flows and other signed values
  * use the diverging pair blue (+) / red (−) around a gray midpoint.
  */
+import { palettes } from '@spm/platform/src/organizationColors'
+
+export const companyColor = palettes.funds.color
 export const INK = '#191919'
 export const INK_2 = '#666666'
 export const GRID = '#e7e7e7'

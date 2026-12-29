@@ -94,6 +94,7 @@ import { api, type AuditEvent } from '../api'
 const API_TAG = 'api-token'
 const TAG_LABELS: Record<string, string> = { 'api-token': 'через токен API' }
 const ENTITY_LABELS: Record<string, string> = {
+  organization_color: 'Цвет организации',
   product: 'Выпуск',
   fund: 'Фонд',
   import: 'Загрузка',

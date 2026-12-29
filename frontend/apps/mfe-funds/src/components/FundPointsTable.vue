@@ -6,7 +6,10 @@
           <span class="dot" :style="{ background: classColor(row.asset_class) }" />
           <div>
             <div class="fund-name">{{ row.name }}</div>
-            <div class="sub">{{ row.management_company }} · {{ title('asset_classes', row.asset_class) }}</div>
+            <div class="sub">
+              <span class="dot company" :style="{ background: companyColor(row.management_company) }" />
+              {{ row.management_company }} · {{ title('asset_classes', row.asset_class) }}
+            </div>
           </div>
         </div>
       </template>
@@ -25,7 +28,7 @@
 
 <script setup lang="ts">
 import type { FundPoint } from '../api'
-import { classColor } from '../charts'
+import { classColor, companyColor } from '../charts'
 import { fixed, num, pct, signClass } from '../format'
 import { title } from '../ref'
 
@@ -49,6 +52,10 @@ const emit = defineEmits<{ (e: 'open', id: string): void }>()
   height: 8px;
   border-radius: 50%;
   margin-top: 5px;
+}
+.dot.company {
+  display: inline-block;
+  margin-top: 0;
 }
 .fund-name {
   font-weight: 500;

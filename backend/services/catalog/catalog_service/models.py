@@ -19,7 +19,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
+from spm_common.organization_colors import color_table
+
 metadata = MetaData(schema="catalog")
+organization_colors = color_table(metadata)
 
 # One row per issue. Indexed columns are derived from ``data`` (the normalized spm.products.v1 card)
 # on every write — the card is the single source of truth, the columns are for filters and charts.

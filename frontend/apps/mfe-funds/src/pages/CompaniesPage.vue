@@ -2,6 +2,7 @@
   <div v-loading="loading">
     <FilterBar :model-value="filters" :facets="facets" @update:model-value="apply">
       <PeriodSelect :model-value="periodCode" :periods="data?.periods ?? facets?.periods ?? []" @update:model-value="setPeriod" />
+      <OrganizationColors domain="funds" />
     </FilterBar>
 
     <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" class="block" />
@@ -49,6 +50,7 @@
         </el-table-column>
         <el-table-column prop="company" label="Управляющая компания" min-width="200" sortable fixed>
           <template #default="{ row }">
+            <span class="dot" :style="{ background: companyColor(row.company) }" />
             <router-link :to="catalogLink(row.company)" class="title-link">{{ row.company }}</router-link>
           </template>
         </el-table-column>
@@ -104,7 +106,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 
 import { api, type Companies, type Facets, type FundPoint } from '../api'
-import { classColor } from '../charts'
+import { classColor, companyColor } from '../charts'
+import OrganizationColors from '@spm/platform/src/components/OrganizationColors.vue'
 import FilterBar from '../components/FilterBar.vue'
 import PeriodSelect from '../components/PeriodSelect.vue'
 import { toApiQuery, toRouteQuery, useFilters } from '../filters'

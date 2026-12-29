@@ -2,6 +2,8 @@
  * Chart theme. Colors follow the data-viz reference palette (validated for CVD separation on a white
  * surface): categorical slots in a FIXED order, color bound to the entity (issuer), never to its rank.
  */
+import { palettes } from '@spm/platform/src/organizationColors'
+
 export const INK = '#191919'
 export const INK_2 = '#666666'
 export const GRID = '#e7e7e7'
@@ -23,10 +25,7 @@ export function issuerSlot(issuer: string): number {
   return assigned.get(issuer)!
 }
 
-export function issuerColor(issuer: string): string {
-  const slot = issuerSlot(issuer)
-  return slot < SERIES.length ? SERIES[slot] : OTHER
-}
+export const issuerColor = palettes.catalog.color
 
 export function issuerSymbol(issuer: string): string {
   return SYMBOLS[issuerSlot(issuer) % SYMBOLS.length]

@@ -31,7 +31,7 @@
                   <span class="dot" :style="{ background: SERIES[i] }" />
                   <div class="ph-text">
                     <router-link :to="PATHS.fund(f.id)">{{ f.name }}</router-link>
-                    <div class="muted">{{ f.management_company }}</div>
+                    <div class="muted"><span class="dot" :style="{ background: companyColor(f.management_company) }" /> {{ f.management_company }}</div>
                   </div>
                   <el-button text size="small" @click="remove(f.id)"><el-icon><Close /></el-icon></el-button>
                 </div>
@@ -60,7 +60,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api, type CardPeriod, type FundDetail, type PeriodInfo } from '../api'
-import { categoryAxis, INK_2, legendBase, quarterAxisLabel, SERIES, textStyle, tooltipBase, valueAxis } from '../charts'
+import { categoryAxis, companyColor, INK_2, legendBase, quarterAxisLabel, SERIES, textStyle, tooltipBase, valueAxis } from '../charts'
 import { compare, COMPARE_MAX } from '../compare'
 import ChartCard from '@spm/platform/src/components/ChartCard.vue'
 import EChart from '@spm/platform/src/components/EChart.vue'

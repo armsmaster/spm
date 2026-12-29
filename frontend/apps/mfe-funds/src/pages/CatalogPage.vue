@@ -47,7 +47,8 @@
           <div class="title-cell">
             <router-link :to="PATHS.fund(row.id)" class="title-link" @click.stop>{{ row.name }}</router-link>
             <div class="sub">
-              {{ row.management_company }} · {{ fundTypeShort(row.fund_type) }}<span v-if="row.status !== 'active'"> · {{ title('statuses', row.status) }}</span>
+              <span class="dot" :style="{ background: companyColor(row.management_company) }" />{{ row.management_company }}
+              · {{ fundTypeShort(row.fund_type) }}<span v-if="row.status !== 'active'"> · {{ title('statuses', row.status) }}</span>
             </div>
           </div>
         </template>
@@ -134,7 +135,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api, type Facets, type FundListItem, type Totals } from '../api'
-import { classColor } from '../charts'
+import { classColor, companyColor } from '../charts'
 import { compare, COMPARE_MAX, inCompare, toggleCompare } from '../compare'
 import FilterBar from '../components/FilterBar.vue'
 import PeriodSelect from '../components/PeriodSelect.vue'

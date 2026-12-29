@@ -3,6 +3,7 @@
     <FilterBar :model-value="filters" :facets="facets" default-active="true" @update:model-value="apply">
       <span v-if="data" class="muted">данные на {{ formatDate(data.as_of) }}</span>
       <el-button @click="openCatalog"><el-icon><Grid /></el-icon>&nbsp;Открыть списком</el-button>
+      <OrganizationColors domain="catalog" />
     </FilterBar>
 
     <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" class="block" />
@@ -158,6 +159,7 @@ import { useRouter } from 'vue-router'
 import { api, type Dashboard, type Facets } from '../api'
 import { barEnd, categoryAxis, INK_2, issuerColor, issuerSymbol, legendBase, SEQUENTIAL, SERIES, textStyle, tooltipBase, valueAxis } from '../charts'
 import ChartCard from '@spm/platform/src/components/ChartCard.vue'
+import OrganizationColors from '@spm/platform/src/components/OrganizationColors.vue'
 import EChart from '@spm/platform/src/components/EChart.vue'
 import FilterBar from '../components/FilterBar.vue'
 import StatTile from '@spm/platform/src/components/StatTile.vue'

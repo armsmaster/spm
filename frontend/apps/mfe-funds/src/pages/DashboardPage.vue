@@ -3,6 +3,7 @@
     <FilterBar :model-value="filters" :facets="facets" @update:model-value="apply">
       <PeriodSelect :model-value="periodCode" :periods="periodList" @update:model-value="setPeriod" />
       <el-button @click="openCatalog"><el-icon><Grid /></el-icon>&nbsp;Открыть списком</el-button>
+      <OrganizationColors domain="funds" />
     </FilterBar>
 
     <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" class="block" />
@@ -231,10 +232,11 @@ import { useRouter } from 'vue-router'
 
 import { api, type Box, type Dashboard, type Facets, type FundPoint, type GroupStats } from '../api'
 import {
-  barEnd, blnTick, categoryAxis, classColor, className, INK, INK_2, legendBase, MUTED, NEGATIVE, POSITIVE,
+  barEnd, blnTick, categoryAxis, classColor, className, companyColor, INK, INK_2, legendBase, MUTED, NEGATIVE, POSITIVE,
   esc, quarterAxisLabel, SERIES, signColor, signedGap, textStyle, tooltipBase, valueAxis,
 } from '../charts'
 import ChartCard from '@spm/platform/src/components/ChartCard.vue'
+import OrganizationColors from '@spm/platform/src/components/OrganizationColors.vue'
 import EChart from '@spm/platform/src/components/EChart.vue'
 import FilterBar from '../components/FilterBar.vue'
 import FundPointsTable from '../components/FundPointsTable.vue'
@@ -626,6 +628,19 @@ function fundTable(rows: FundPoint[]) {
 const classOrder = computed(() => (data.value?.by_class ?? []).map((c) => c.code))
 const topCompanies = computed(() => (data.value?.by_company ?? []).slice(0, TOP_COMPANIES))
 
+// Preserve the asset-class and inflow/outflow encodings on the bars.
+function companyAxis(rows: Array<{ company: string }>) {
+  const names = rows.map((row) => row.company)
+  return categoryAxis(names, {
+    inverse: true,
+    axisLabel: {
+      color: INK_2, fontSize: 11, width: 180, overflow: 'truncate',
+      rich: Object.fromEntries(names.map((name, i) => ['company' + i, { color: companyColor(name), fontSize: 14 }])),
+      formatter: (name: string, i: number) => '{company' + i + '|●} ' + name,
+    },
+  })
+}
+
 const companyOption = computed(() => {
   const rows = topCompanies.value
   return {
@@ -643,7 +658,7 @@ const companyOption = computed(() => {
     legend: { ...legendBase, type: 'scroll', data: classOrder.value.map((c) => className(c, title('asset_classes', c))) },
     grid: { left: 8, right: 24, top: 32, bottom: 8, containLabel: true },
     xAxis: valueAxis({ axisLabel: { color: INK_2, fontSize: 11, formatter: blnTick } }),
-    yAxis: categoryAxis(rows.map((c) => c.company), { inverse: true, axisLabel: { color: INK_2, fontSize: 11, width: 170, overflow: 'truncate' } }),
+    yAxis: companyAxis(rows),
     series: classOrder.value.map((code) => ({
       name: className(code, title('asset_classes', code)),
       type: 'bar',
@@ -677,7 +692,7 @@ const companyFlowOption = computed(() => {
     },
     grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
     xAxis: valueAxis({ boundaryGap: signedGap(rows.map((c) => c.flow_mln)), axisLabel: { color: INK_2, fontSize: 11, formatter: blnTick } }),
-    yAxis: categoryAxis(rows.map((c) => c.company), { inverse: true, axisLabel: { color: INK_2, fontSize: 11, width: 170, overflow: 'truncate' } }),
+    yAxis: companyAxis(rows),
     series: [
       {
         type: 'bar',

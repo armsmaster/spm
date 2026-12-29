@@ -1,11 +1,16 @@
 /** Classifier dictionaries (loaded once from /reference) and label helpers. */
 import { reactive } from 'vue'
 
+import { getPlatform } from '@spm/platform'
+import { palettes } from '@spm/platform/src/organizationColors'
+
 import { api, type Reference } from './api'
 
 const state = reactive<{ ref: Reference | null; loading: Promise<Reference> | null }>({ ref: null, loading: null })
 
 export function loadReference(): Promise<Reference> {
+  // Refresh independently on page entry: a failed palette request must not block the catalog.
+  void palettes.funds.load(getPlatform().http).catch(() => {})
   if (state.ref) return Promise.resolve(state.ref)
   if (!state.loading) {
     state.loading = api.reference().then((r) => {

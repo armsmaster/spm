@@ -19,7 +19,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
+from spm_common.organization_colors import color_table
+
 metadata = MetaData(schema="funds")
+organization_colors = color_table(metadata)
 
 # One row per fund. Indexed columns are derived from ``data`` (the normalized pfm.funds.v1 card)
 # on every write – the card is the single source of truth, the columns are for filters, sorting and charts.

@@ -15,7 +15,10 @@
       <el-radio-button value="false">Архив</el-radio-button>
     </el-radio-group>
     <el-select v-model="local.issuer_group" multiple collapse-tags clearable placeholder="Эмитент" class="sel" @change="emitNow">
-      <el-option v-for="o in facets?.issuer_group ?? []" :key="String(o.value)" :label="`${o.value} (${o.count})`" :value="o.value" />
+      <el-option v-for="o in facets?.issuer_group ?? []" :key="String(o.value)" :label="`${o.value} (${o.count})`" :value="o.value">
+        <span :style="{ color: issuerColor(String(o.value)) }" aria-hidden="true">●</span> {{ o.value }}
+        <span class="opt-count">{{ o.count }}</span>
+      </el-option>
     </el-select>
     <el-select
       v-model="local.product_type"
@@ -169,6 +172,7 @@ import { Search } from '@element-plus/icons-vue'
 import { computed, reactive, watch } from 'vue'
 
 import type { Facets } from '../api'
+import { issuerColor } from '../charts'
 import { activeFilterCount, filtersFromQuery, type Filters } from '../filters'
 import { useReference } from '../ref'
 

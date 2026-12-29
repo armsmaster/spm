@@ -20,6 +20,7 @@
       @change="emitNow"
     >
       <el-option v-for="o in facets?.management_company ?? []" :key="String(o.value)" :label="String(o.value)" :value="o.value">
+        <span class="dot" :style="{ background: companyColor(String(o.value)) }" />
         <span>{{ o.value }}</span>
         <span class="opt-count">{{ o.count }}</span>
       </el-option>
@@ -133,7 +134,7 @@ import { Search } from '@element-plus/icons-vue'
 import { computed, reactive, watch } from 'vue'
 
 import type { Facets } from '../api'
-import { classColor } from '../charts'
+import { classColor, companyColor } from '../charts'
 import { activeFilterCount, filtersFromQuery, type Filters } from '../filters'
 import { useReference } from '../ref'
 
