@@ -66,10 +66,11 @@ docker compose up -d --build     # сборка образов и запуск
 ## Обновление существующей установки из исходников
 
 Сохраните резервную копию БД, документов и `.env`. В корне проекта выполните `python scripts/gen-env.py --update`
-для добавления `DB_PASSWORD_FUNDS`. Задайте `SPM_VERSION=0.2.1` в `.env`. При использовании прокси дополните
+для добавления `DB_PASSWORD_FUNDS`. Задайте `SPM_VERSION=0.2.2` в `.env`. При использовании прокси дополните
 `NO_PROXY` именами `funds,funds-worker,mfe-funds`. Запустите `docker compose up -d --build` с прежним именем
 проекта. При старте создаются схема фондов и таблица прав. Существующие выпуски, учётные записи и ссылки
 `/market`, `/data/upload`, `/data/imports/…` сохраняются. Повторная загрузка выпусков не нужна.
+В 0.2.2 сервисы `catalog` и `funds` автоматически добавляют таблицы цветов организаций (миграции `0002`).
 
 ## Архитектура
 
@@ -147,7 +148,7 @@ docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-co
 python -m pip install -r backend/services/catalog/requirements-dev.txt -r backend/services/funds/requirements-dev.txt
 python -m pytest -q
 
-# распознавание файлов в интерфейсе (Node.js 22.18+)
+# распознавание файлов и цвета организаций (Node.js 22.18+, после npm ci в frontend)
 node --test frontend/apps/mfe-data/tests/upload.test.mjs
 node --test frontend/packages/platform/tests/organizationColors.test.mjs
 
